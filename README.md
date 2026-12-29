@@ -40,6 +40,38 @@ account, tools fail with a message asking you to close the game.
      -e MTGA_DOORBELL_CODE=... -- bun /path/to/mtga-mcp/src/index.ts
    ```
 
+## Let your agent set it up
+
+Paste this into Claude Code (or another coding agent) on the machine where MTG Arena
+is installed:
+
+```text
+Set up the mtga-mcp MCP server (https://github.com/LeoFalco/mtga-mcp) for me.
+
+1. Clone the repository if it is not on this machine yet, then run `bun install`
+   in it. Install Bun 1.5 first if `bun --version` fails.
+2. Find my MTG Arena installation. Usual places on Windows:
+   - C:\Program Files\Wizards of the Coast\MTGA
+   - C:\Program Files\Epic Games\MagicTheGathering
+   - C:\Program Files (x86)\Steam\steamapps\common\MTGA
+   The managed assemblies are in MTGA_Data\Managed.
+3. Read three values from my own installation with a .NET decompiler (for example
+   `dotnet tool install -g ilspycmd`), without printing them in the chat:
+   - MTGA_CLIENT_ID and MTGA_CLIENT_SECRET: `accountSystemId` and
+     `accountSystemSecret` of the hard-coded production environment in type
+     `Wotc.Mtga.EnvironmentsInitialization` (Core.dll).
+   - MTGA_DOORBELL_CODE: the production door code in type
+     `Assets.Core.Code.Doorbell.Doorbell` (Core.dll).
+   Do not write decompiled code or these values into the repository.
+4. Register the server for me with those values as environment variables, for
+   example: claude mcp add mtga -s user -e MTGA_CLIENT_ID=... -e MTGA_CLIENT_SECRET=...
+   -e MTGA_DOORBELL_CODE=... -- bun <repo>/src/index.ts
+5. Ask me to run `bun run login` myself in the repository folder. Never ask for
+   or type my password.
+6. When I confirm the login, ask me to close MTG Arena, restart the session if the
+   new tools are not loaded yet, and call `list_decks` to check that it works.
+```
+
 ## How it works
 
 See [docs/protocol.md](docs/protocol.md).
