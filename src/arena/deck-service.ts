@@ -1,4 +1,4 @@
-import type { CardCatalog, CardPrinting } from "./cards";
+import { type CardCatalog, type CardPrinting, RARITIES } from "./cards";
 import {
   applyChanges,
   type CardChange,
@@ -150,6 +150,86 @@ export async function importDeck(
   const name = input.name ?? textName;
   const result = await edit(context, deckId, deck, changes, name, input.dryRun ?? true);
   return { ...result, picked, keptUnknown };
+}
+
+export interface MissingCard {
+  readonly grpId: number;
+  readonly name: string | undefined;
+  readonly rarity: string;
+  /** Copies across every zone of the deck. */
+  readonly needed: number;
+  /** Copies owned of any printing of the card. */
+  readonly owned: number;
+  readonly missing: number;
+}
+
+export interface DeckCheck {
+  readonly complete: boolean;
+  readonly missing: MissingCard[];
+  /** Wildcards needed to craft the missing copies, by rarity. */
+  readonly wildcards: { common: number; uncommon: number; rare: number; mythic: number };
+  /** Cards the local card database does not know, so they could not be checked. */
+  readonly unchecked: number[];
+}
+
+/** A full playset; owning it also covers cards a deck may hold any number of, as in the game. */
+const PLAYSET = 4;
+
+/**
+ * Compares a deck with the player's collection the way the game's deck builder does: copies
+ * count by card title, so any printing will do, and basic lands are never missing. Format
+ * legality and deck size are not checked.
+ */
+export async function checkDeck(
+  context: DeckContext,
+  deckId: string,
+  collection: (client: Requester) => Promise<Map<number, number>>,
+): Promise<DeckCheck> {
+  const deck = await getDeck(context.client, deckId);
+  const ownedCards = await collection(context.client);
+  const ownedByTitle = new Map<number, number>();
+  for (const [grpId, count] of ownedCards) {
+    const titleId = context.catalog.details(grpId)?.titleId;
+    if (titleId !== undefined) ownedByTitle.set(titleId, (ownedByTitle.get(titleId) ?? 0) + count);
+  }
+  const needed = new Map<number, { grpId: number; rarity: number; count: number }>();
+  const unchecked: number[] = [];
+  for (const zone of ZONE_NAMES) {
+    for (const [grpId, count] of zoneCards(deck.body, zone)) {
+      const details = context.catalog.details(grpId);
+      if (!details) {
+        if (!unchecked.includes(grpId)) unchecked.push(grpId);
+        continue;
+      }
+      if (details.rarity === 1) continue;
+      const entry = needed.get(details.titleId) ?? { grpId, rarity: details.rarity, count: 0 };
+      entry.count += count;
+      needed.set(details.titleId, entry);
+    }
+  }
+  const missing: MissingCard[] = [];
+  const wildcards = { common: 0, uncommon: 0, rare: 0, mythic: 0 };
+  for (const [titleId, entry] of needed) {
+    const owned = ownedByTitle.get(titleId) ?? 0;
+    const short = owned >= PLAYSET ? 0 : Math.max(0, entry.count - owned);
+    if (short === 0) continue;
+    const rarity = RARITIES[entry.rarity as keyof typeof RARITIES] ?? "unknown";
+    if (rarity in wildcards) wildcards[rarity as keyof typeof wildcards] += short;
+    missing.push({
+      grpId: entry.grpId,
+      name: context.catalog.nameOf(entry.grpId),
+      rarity,
+      needed: entry.count,
+      owned,
+      missing: short,
+    });
+  }
+  return {
+    complete: missing.length === 0 && unchecked.length === 0,
+    missing,
+    wildcards,
+    unchecked,
+  };
 }
 
 /** Formats the game files a new deck under, as the deck manager's filters list them. */

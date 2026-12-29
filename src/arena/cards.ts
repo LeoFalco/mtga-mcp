@@ -15,12 +15,23 @@ export interface CardCatalog {
   nameOf(grpId: number): string | undefined;
   /** English name, set and collector number of one card, as the game exports it. */
   printing(grpId: number): CardPrinting | undefined;
+  /** Card title (shared by every printing) and rarity, from the game's CardRarity. */
+  details(grpId: number): CardDetails | undefined;
   /** Every non-token printing whose name matches, ignoring case and accents. */
   printings(name: string): CardPrinting[];
 }
 
+/** CardRarity in the client: 1 is a basic land, then common, uncommon, rare and mythic. */
+export const RARITIES = { 1: "land", 2: "common", 3: "uncommon", 4: "rare", 5: "mythic" } as const;
+
+export interface CardDetails {
+  readonly titleId: number;
+  readonly rarity: number;
+}
+
 export const emptyCatalog: CardCatalog = {
   nameOf: () => undefined,
+  details: () => undefined,
   printing: () => undefined,
   printings: () => [],
 };
@@ -56,6 +67,11 @@ export function openCatalog(db: Database, language: Language): CardCatalog {
        FROM Cards WHERE GrpId = ?`,
     ),
   )[0];
+  const detailsQuery = prepareEach(["Cards"], () =>
+    db.query<CardDetails, [number]>(
+      "SELECT TitleId AS titleId, COALESCE(Rarity, 0) AS rarity FROM Cards WHERE GrpId = ?",
+    ),
+  )[0];
   const nameOf = (grpId: number) => {
     for (const query of nameQueries) {
       const name = query.get(grpId)?.name;
@@ -70,6 +86,7 @@ export function openCatalog(db: Database, language: Language): CardCatalog {
       return row && name ? { grpId, name, ...row } : undefined;
     },
     nameOf,
+    details: (grpId) => detailsQuery?.get(grpId) ?? undefined,
     printings: (name) => {
       for (const query of printingQueries) {
         const rows = query.all(name.trim());

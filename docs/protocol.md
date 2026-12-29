@@ -105,6 +105,18 @@ Deck, Sideboard, Commander, Companion, About). Without headers, each block after
 goes to the next of main deck, sideboard and command zone. The About section holds
 `Name <deck name>`.
 
+## Collection
+
+`Card_GetAllCards` (551) returns the player's cards. The game sends `{"CacheVersion": <int>}`
+(`AwsInventoryServiceWrapper.GetPlayerCards`); -1 returns the whole collection as
+`{"cacheVersion": <int>, "cards": {"<grpId>": <copies>, ...}}`. The deck builder counts copies
+by card title (`TitleId` in the card database), so any printing counts, and `Rarity` follows
+the client's `CardRarity`: 1 basic land, 2 common, 3 uncommon, 4 rare, 5 mythic.
+
+Wildcard balances are not in any plain read call found so far: they arrive with `StartHook`
+(1), the call the game makes when a session starts, and in inventory update messages.
+`Currency_GetCurrencies` (800) returns gold, gems and tokens only.
+
 ## 7. Localized names
 
 Precon and other server-made decks carry a localization key instead of a name, as

@@ -18,6 +18,12 @@ async function connect(overrides: Partial<ServerDeps> = {}) {
     updateDeck: async () => ({ saved: false, renamed: undefined, changes: [], deck }),
     exportDeck: async () => ({ text: "Deck\n1 A\n", unknownCards: [] }),
     createDeck: async () => ({ saved: false, deck, picked: [] }),
+    checkDeck: async () => ({
+      complete: true,
+      missing: [],
+      wildcards: { common: 0, uncommon: 0, rare: 0, mythic: 0 },
+      unchecked: [],
+    }),
     importDeck: async () => ({
       saved: false,
       renamed: undefined,
@@ -189,4 +195,12 @@ test("create_deck previews by default and rejects unknown formats", async () => 
     arguments: { name: "X", format: "Gladiator", text: "1 A" },
   });
   expect(bad.isError).toBe(true);
+});
+
+test("check_deck is read-only and returns the check", async () => {
+  const client = await connect();
+  const tools = await client.listTools();
+  expect(tools.tools.find((t) => t.name === "check_deck")?.annotations?.readOnlyHint).toBe(true);
+  const result = await client.callTool({ name: "check_deck", arguments: { deck_id: deck.id } });
+  expect(result.isError).toBeFalsy();
 });

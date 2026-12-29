@@ -16,6 +16,7 @@ service: use it on your own account at your own risk.
 | `export_deck` | Writes a deck as text in MTG Arena's export format.                                                         |
 | `import_deck` | Replaces a deck's cards with a list in that format. Previews unless `dry_run` is false.                     |
 | `create_deck` | Creates a deck from a list in that format or as a copy of another deck. Previews unless `dry_run` is false. |
+| `check_deck`  | Lists the cards of a deck you do not own enough copies of and the wildcards needed.                         |
 
 `update_deck` and `import_deck` overwrite the deck on your account when they save. It does not check format
 legality or whether you own the cards; the game shows such a deck as invalid. Creating and
