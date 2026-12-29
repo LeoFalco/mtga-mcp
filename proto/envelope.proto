@@ -1,0 +1,39 @@
+// Front Door message envelopes, written from the field layout observed in the
+// MTG Arena client. Only the command types this project uses are listed.
+syntax = "proto3";
+
+package mtga.frontdoor;
+
+import "google/protobuf/any.proto";
+import "google/protobuf/struct.proto";
+
+enum CmdType {
+  CMD_TYPE_AUTHENTICATE = 0;
+  CMD_TYPE_DECK_GET_DECK_SUMMARIES_V3 = 411;
+}
+
+message Cmd {
+  CmdType type = 1;
+  string raw_trans_id = 2;
+  oneof payload {
+    google.protobuf.Any protobuf_payload = 3;
+    bytes json_payload = 4;
+  }
+  bool compressed = 5;
+}
+
+message Response {
+  string raw_trans_id = 1;
+  oneof payload {
+    google.protobuf.Any protobuf_payload = 2;
+    bytes json_payload = 3;
+  }
+  ServerError error = 4;
+  bool compressed = 5;
+}
+
+message ServerError {
+  int32 code = 1;
+  string message = 2;
+  google.protobuf.Struct data = 3;
+}

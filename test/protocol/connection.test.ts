@@ -1,0 +1,65 @@
+import { describe, expect, test } from "bun:test";
+import { CmdType } from "../../src/gen/envelope_pb";
+import { FrontDoorClient, FrontDoorError } from "../../src/protocol/connection";
+import { encodeFrame, MessageType, SerializationFormat } from "../../src/protocol/frame";
+import { FakeServer } from "../support/fake-server";
+
+describe("FrontDoorClient", () => {
+  test("resolves a request with the response that carries its transaction id", async () => {
+    const server = new FakeServer(() => ({ hello: "world" }));
+    const client = await FrontDoorClient.connect(server.factory);
+    expect(await client.request(CmdType.DECK_GET_DECK_SUMMARIES_V3, { x: 1 })).toEqual({
+      hello: "world",
+    });
+    expect(server.received[0]?.payload).toEqual({ x: 1 });
+  });
+
+  test("rejects with the server error", async () => {
+    const server = new FakeServer();
+    const client = await FrontDoorClient.connect(server.factory);
+    const pending = client.request(CmdType.AUTHENTICATE, {});
+    const sent = server.received[0];
+    if (!sent) throw new Error("nothing was sent");
+    server.fail(sent.transId, 1009, "denied");
+    await expect(pending).rejects.toMatchObject({
+      name: "FrontDoorError",
+      code: 1009,
+      message: "denied",
+    });
+  });
+
+  test("answers pings with a pong carrying the same ticks", async () => {
+    const server = new FakeServer();
+    await FrontDoorClient.connect(server.factory);
+    server.send(
+      encodeFrame(MessageType.Ping, SerializationFormat.Json, new Uint8Array([1, 2, 3, 4])),
+    );
+    expect(server.frames[0]).toMatchObject({
+      type: MessageType.Pong,
+      body: new Uint8Array([1, 2, 3, 4]),
+    });
+  });
+
+  test("times out requests without an answer", async () => {
+    const server = new FakeServer();
+    const client = await FrontDoorClient.connect(server.factory, { requestTimeoutMs: 5 });
+    await expect(client.request(CmdType.AUTHENTICATE, {})).rejects.toThrow("Request timed out");
+  });
+
+  test("rejects pending requests when the connection drops", async () => {
+    const server = new FakeServer();
+    const client = await FrontDoorClient.connect(server.factory);
+    const pending = client.request(CmdType.AUTHENTICATE, {});
+    server.drop(new Error("reset"));
+    await expect(pending).rejects.toThrow("Connection lost: reset");
+    await expect(client.request(CmdType.AUTHENTICATE, {})).rejects.toBeInstanceOf(FrontDoorError);
+  });
+
+  test("ignores push notifications that match no request", async () => {
+    const server = new FakeServer();
+    const client = await FrontDoorClient.connect(server.factory);
+    server.respond("unknown", { push: true });
+    client.close();
+    expect(server.closed).toBe(true);
+  });
+});

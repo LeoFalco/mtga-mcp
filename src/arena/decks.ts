@@ -1,0 +1,43 @@
+import { CmdType } from "../gen/envelope_pb";
+
+export interface DeckSummary {
+  readonly id: string;
+  readonly name: string;
+  readonly format: string | undefined;
+  readonly description: string;
+}
+
+export interface Requester {
+  request(type: CmdType, payload: unknown): Promise<unknown>;
+}
+
+export async function listDecks(client: Requester): Promise<DeckSummary[]> {
+  const response = await client.request(CmdType.DECK_GET_DECK_SUMMARIES_V3, {});
+  const summaries = (response as { Summaries?: unknown } | undefined)?.Summaries;
+  if (!Array.isArray(summaries)) return [];
+  return summaries.map(toDeckSummary);
+}
+
+function toDeckSummary(raw: unknown): DeckSummary {
+  const summary = (raw ?? {}) as {
+    DeckId?: unknown;
+    Name?: unknown;
+    Description?: unknown;
+    Attributes?: unknown;
+  };
+  return {
+    id: String(summary.DeckId ?? ""),
+    name: typeof summary.Name === "string" ? summary.Name : "",
+    format: attribute(summary.Attributes, "Format"),
+    description: typeof summary.Description === "string" ? summary.Description : "",
+  };
+}
+
+function attribute(attributes: unknown, name: string): string | undefined {
+  if (!Array.isArray(attributes)) return undefined;
+  for (const item of attributes) {
+    const { name: key, value } = (item ?? {}) as { name?: unknown; value?: unknown };
+    if (key === name && typeof value === "string") return value;
+  }
+  return undefined;
+}

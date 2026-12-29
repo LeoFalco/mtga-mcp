@@ -21,5 +21,10 @@ client update.
 
 ## Layout
 
-- `src/protocol/`: wire protocol (framing, envelopes, authentication).
-- `test/`: mirrors `src/`.
+- `proto/`: protobuf envelopes; `bun run gen` writes `src/gen/` (committed, never edited by hand).
+- `src/protocol/`: framing, envelopes and the Front Door client.
+- `src/auth/`: Wizards OAuth and refresh token storage.
+- `src/arena/`: doorbell, session and deck calls.
+- `src/mcp/`: MCP tools. `src/index.ts` is the stdio entry point, `src/cli/login.ts` the login.
+- `test/`: mirrors `src/`; `test/support/fake-server.ts` fakes the Front Door.
+- `docs/protocol.md`: protocol notes. Update it when a finding changes.

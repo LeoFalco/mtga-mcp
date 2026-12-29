@@ -14,6 +14,8 @@ jobs:
         with:
           bun-version: 1.5.0
       - run: bun install --frozen-lockfile
+      - name: generated code is up to date
+        run: bun run gen && git diff --exit-code src/gen
       - run: bun run lint
       - run: bun run typecheck
       - run: bun test
