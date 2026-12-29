@@ -20,7 +20,8 @@ logs in on its own.
 `POST https://doorbellprod.w2.mtgarena.com/api/v2/ring` with JSON
 `{ code, environment: "Prod", clientVersion, platform, playerId }`, where
 `clientVersion` has three components (for example `2026.66.20`). The response
-`FdURI` (`tcp://host:port`) is the Front Door server to use.
+`fdURI` (`tcp://host:port`) is the Front Door server to use. Older responses
+spelled the key `FdURI`; read both.
 
 ## 3. Transport
 
@@ -39,7 +40,8 @@ The server pings; the client answers with a pong that repeats the 4 byte body.
 Requests are a protobuf `Cmd` and replies a protobuf `Response`; see
 [`proto/envelope.proto`](../proto/envelope.proto). Both carry a GUID transaction
 id that pairs a reply with its request. The request body itself is JSON in
-`json_payload`; replies may set `compressed`, meaning the JSON is gzipped. Replies
+`json_payload`; replies may set `compressed`, meaning the JSON is gzipped; the gzip data comes after a
+4 byte little-endian uncompressed length. Replies
 with an unknown transaction id are push notifications.
 
 ## 5. Session

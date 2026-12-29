@@ -33,6 +33,13 @@ export function encodeCommand(
   return { transId, bytes: toBinary(CmdSchema, cmd) };
 }
 
+/** Compressed payloads are gzip, usually after a 4 byte little-endian uncompressed length. */
+function inflate(bytes: Uint8Array): Uint8Array {
+  const isGzip = (at: number) => bytes[at] === 0x1f && bytes[at + 1] === 0x8b;
+  const start = !isGzip(0) && isGzip(4) ? 4 : 0;
+  return Bun.gunzipSync(new Uint8Array(bytes.subarray(start)));
+}
+
 export function decodeResponse(bytes: Uint8Array): DecodedResponse {
   const response = fromBinary(ResponseSchema, bytes);
   const transId = response.rawTransId.toLowerCase();
@@ -47,9 +54,7 @@ export function decodeResponse(bytes: Uint8Array): DecodedResponse {
   if (response.payload.case !== "jsonPayload") {
     return { kind: "result", transId, payload: undefined };
   }
-  const raw = response.compressed
-    ? Bun.gunzipSync(new Uint8Array(response.payload.value))
-    : response.payload.value;
+  const raw = response.compressed ? inflate(response.payload.value) : response.payload.value;
   const text = decoder.decode(raw);
   return { kind: "result", transId, payload: text.length === 0 ? undefined : JSON.parse(text) };
 }
