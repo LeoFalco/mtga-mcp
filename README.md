@@ -20,7 +20,8 @@ account, tools fail with a message asking you to close the game.
 ## Setup
 
 1. Install [Bun](https://bun.sh) 1.5 and run `bun install`.
-2. Set the client credentials. They are embedded in the game client and are not
+2. Create a `.env` file in the repository folder with the client credentials
+   (`.env` is gitignored). They are embedded in the game client and are not
    distributed with this project; read them from your own installation:
 
    | Variable              | Required | Meaning                                             |
@@ -31,13 +32,17 @@ account, tools fail with a message asking you to close the game.
    | `MTGA_CLIENT_VERSION` | no       | Defaults to the version in the game's `Player.log`  |
    | `MTGA_MCP_HOME`       | no       | Where the session is stored (default `~/.mtga-mcp`) |
 
+   Bun loads `.env` on its own when you run a script from the repository folder.
+   Variables already set in the environment win over the file.
+
 3. Log in once: `bun run login`. It asks for your Wizards e-mail and password and
    stores only the refresh token.
-4. Register the server, for example in Claude Code:
+4. Register the server, for example in Claude Code. An MCP client starts the server
+   from another folder, so point Bun at the `.env` with `--env-file`:
 
    ```sh
-   claude mcp add mtga -e MTGA_CLIENT_ID=... -e MTGA_CLIENT_SECRET=... \
-     -e MTGA_DOORBELL_CODE=... -- bun /path/to/mtga-mcp/src/index.ts
+   claude mcp add mtga -s user -- \
+     bun --env-file=/path/to/mtga-mcp/.env /path/to/mtga-mcp/src/index.ts
    ```
 
 ## Let your agent set it up
@@ -62,10 +67,10 @@ Set up the mtga-mcp MCP server (https://github.com/LeoFalco/mtga-mcp) for me.
      `Wotc.Mtga.EnvironmentsInitialization` (Core.dll).
    - MTGA_DOORBELL_CODE: the production door code in type
      `Assets.Core.Code.Doorbell.Doorbell` (Core.dll).
-   Do not write decompiled code or these values into the repository.
-4. Register the server for me with those values as environment variables, for
-   example: claude mcp add mtga -s user -e MTGA_CLIENT_ID=... -e MTGA_CLIENT_SECRET=...
-   -e MTGA_DOORBELL_CODE=... -- bun <repo>/src/index.ts
+   Do not write decompiled code into the repository.
+4. Write those values to <repo>/.env (gitignored, never committed), then register
+   the server for me:
+   claude mcp add mtga -s user -- bun --env-file=<repo>/.env <repo>/src/index.ts
 5. Ask me to run `bun run login` myself in the repository folder. Never ask for
    or type my password.
 6. When I confirm the login, ask me to close MTG Arena, restart the session if the
