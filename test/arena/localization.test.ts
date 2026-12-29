@@ -1,15 +1,16 @@
 import { Database } from "bun:sqlite";
 import { describe, expect, test } from "bun:test";
-import { mkdir, mkdtemp, utimes } from "node:fs/promises";
+import { mkdir, mkdtemp, rm, utimes, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
   findLocalizationDb,
-  loadTranslator,
+  installDirsFromEnv,
+  languageFromEnv,
   localizeDecks,
+  localizeFromInstall,
   localizeText,
-  noTranslation,
-  openTranslator,
+  translator,
 } from "../../src/arena/localization";
 import { ConfigError } from "../../src/config";
 
@@ -70,28 +71,57 @@ describe("findLocalizationDb", () => {
   });
 });
 
-describe("loadTranslator", () => {
-  test("reads the language chosen in MTGA_LANGUAGE", async () => {
+describe("localizeFromInstall", () => {
+  const deck = { id: "1", name: "?=?Loc/Decks/A", format: "precon", description: "" };
+
+  test("translates with the chosen language", async () => {
     const dir = await fakeInstall({ "Raw_ClientLocalization_a.mtga": { "Decks/A": "Deck A" } });
-    const en = await loadTranslator({ MTGA_INSTALL_DIR: dir });
-    const pt = await loadTranslator({ MTGA_INSTALL_DIR: dir, MTGA_LANGUAGE: "ptBR" });
-    expect(en("Decks/A")).toBe("Deck A");
-    expect(pt("Decks/A")).toBe("pt Deck A");
-    expect(en("Decks/Missing")).toBeUndefined();
+    expect((await localizeFromInstall([deck], "enUS", [dir]))[0]?.name).toBe("Deck A");
+    expect((await localizeFromInstall([deck], "ptBR", [dir]))[0]?.name).toBe("pt Deck A");
   });
 
-  test("leaves keys alone without a localization database", async () => {
-    expect(await loadTranslator({ MTGA_INSTALL_DIR: "/missing" })).toBe(noTranslation);
+  test("closes the database so the game can replace it", async () => {
+    const dir = await fakeInstall({ "Raw_ClientLocalization_a.mtga": { "Decks/A": "Deck A" } });
+    await localizeFromInstall([deck], "enUS", [dir]);
+    const path = await findLocalizationDb([dir]);
+    if (!path) throw new Error("no database");
+    await rm(path);
+    expect(await findLocalizationDb([dir])).toBeUndefined();
   });
 
-  test("rejects an unknown language", async () => {
-    await expect(loadTranslator({ MTGA_LANGUAGE: "xxXX" })).rejects.toBeInstanceOf(ConfigError);
+  test("leaves names alone without a usable database", async () => {
+    expect(await localizeFromInstall([deck], "enUS", ["/missing"])).toEqual([deck]);
+    const dir = await mkdtemp(join(tmpdir(), "mtga-loc-"));
+    const raw = join(dir, "MTGA_Data", "Downloads", "Raw");
+    await mkdir(raw, { recursive: true });
+    await writeFile(join(raw, "Raw_ClientLocalization_bad.mtga"), "not a database");
+    expect(await localizeFromInstall([deck], "enUS", [dir])).toEqual([deck]);
   });
 });
 
-test("openTranslator reads one language column", async () => {
-  const dir = await fakeInstall({ "Raw_ClientLocalization_a.mtga": { K: "Text" } });
-  const path = await findLocalizationDb([dir]);
-  if (!path) throw new Error("no database");
-  expect(openTranslator(path, "ptBR")("K")).toBe("pt Text");
+describe("languageFromEnv", () => {
+  test("defaults to enUS and accepts a known language", () => {
+    expect(languageFromEnv({})).toBe("enUS");
+    expect(languageFromEnv({ MTGA_LANGUAGE: "ptBR" })).toBe("ptBR");
+  });
+
+  test("rejects an unknown language", () => {
+    expect(() => languageFromEnv({ MTGA_LANGUAGE: "pt-BR" })).toThrow(ConfigError);
+  });
+});
+
+test("installDirsFromEnv prefers MTGA_INSTALL_DIR", () => {
+  expect(installDirsFromEnv({ MTGA_INSTALL_DIR: "D:\\Games\\MTGA" })).toEqual(["D:\\Games\\MTGA"]);
+  expect(installDirsFromEnv({}).length).toBe(3);
+});
+
+test("translator treats a failed lookup as an unknown key", () => {
+  const db = new Database(":memory:");
+  db.run("CREATE TABLE Loc(Key TEXT PRIMARY KEY, enUS TEXT)");
+  db.run("INSERT INTO Loc VALUES ('K', 'Text')");
+  const translate = translator(db, "enUS");
+  expect(translate("K")).toBe("Text");
+  db.close();
+  expect(translate("K")).toBeUndefined();
+  expect(translator(new Database(":memory:"), "enUS")("K")).toBeUndefined();
 });
