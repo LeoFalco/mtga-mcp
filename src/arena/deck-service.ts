@@ -9,6 +9,13 @@ import {
   type ZoneName,
   zoneCards,
 } from "./deck-edit";
+import {
+  type DeckLine,
+  type ExportCard,
+  formatDeckText,
+  parseDeckText,
+  sectionHeaders,
+} from "./deck-text";
 import { type DeckSummary, getDeck, type RawDeck, type Requester, saveDeck } from "./decks";
 import { localizeText, type Translate } from "./localization";
 
@@ -80,19 +87,148 @@ export async function updateDeck(
 ): Promise<UpdateDeckResult> {
   const deck = await getDeck(context.client, deckId);
   const changes = input.changes.map((change) => resolveChange(change, deck.body, context.catalog));
+  return edit(context, deckId, deck, changes, input.name, input.dryRun ?? true);
+}
+
+export interface ImportDeckInput {
+  readonly text: string;
+  readonly name?: string;
+  /** Preview only; nothing is sent to the server. Defaults to true. */
+  readonly dryRun?: boolean;
+}
+
+/** A line given by name only (or name and set) and the printing chosen for it. */
+export interface PickedPrinting {
+  readonly line: number;
+  readonly grpId: number;
+  readonly name: string;
+  readonly set: string;
+  readonly collectorNumber: string;
+}
+
+export interface ImportDeckResult extends UpdateDeckResult {
+  readonly picked: PickedPrinting[];
+}
+
+/**
+ * Replaces every zone of a deck with a deck list in the game's text format. Zones the text
+ * leaves out end up empty. Any line that cannot be read or matched stops the import.
+ */
+export async function importDeck(
+  context: DeckContext,
+  deckId: string,
+  input: ImportDeckInput,
+): Promise<ImportDeckResult> {
+  const deck = await getDeck(context.client, deckId);
+  const parsed = parseDeckText(input.text, sectionHeaders(context.translate));
+  const problems = parsed.invalid.map((item) => `line ${item.line}: cannot read "${item.text}"`);
+  const inDeck = cardsIn(deck.body);
+  const picked: PickedPrinting[] = [];
+  const wanted = new Map<ZoneName, Map<number, number>>();
+  for (const zone of ZONE_NAMES) {
+    const cards = new Map<number, number>();
+    for (const line of parsed.zones[zone]) {
+      const choice = pickPrinting(line, inDeck, context.catalog);
+      if (typeof choice === "string") {
+        problems.push(`line ${line.line}: ${choice}`);
+        continue;
+      }
+      if (choice.picked) picked.push({ line: line.line, ...choice.printing });
+      cards.set(choice.printing.grpId, (cards.get(choice.printing.grpId) ?? 0) + line.count);
+    }
+    wanted.set(zone, cards);
+  }
+  if (problems.length > 0) {
+    throw new DeckEditError(`Nothing was imported. ${problems.slice(0, 20).join("; ")}`);
+  }
+  if ([...wanted.values()].every((cards) => cards.size === 0)) {
+    throw new DeckEditError("The text has no cards");
+  }
+  const changes: CardChange[] = [];
+  for (const zone of ZONE_NAMES) {
+    const target = wanted.get(zone) ?? new Map<number, number>();
+    for (const grpId of zoneCards(deck.body, zone).keys()) {
+      if (!target.has(grpId)) changes.push({ action: "set", grpId, count: 0, zone });
+    }
+    for (const [grpId, count] of target) changes.push({ action: "set", grpId, count, zone });
+  }
+  const result = await edit(context, deckId, deck, changes, input.name, input.dryRun ?? true);
+  return { ...result, picked };
+}
+
+/** The deck as text in the game's export format, plus cards the catalog does not know. */
+export async function exportDeck(
+  context: DeckContext,
+  deckId: string,
+): Promise<{ readonly text: string; readonly unknownCards: number[] }> {
+  const deck = await getDeck(context.client, deckId);
+  const view = toView(deck, context);
+  const unknownCards: number[] = [];
+  const zones = {} as Record<ZoneName, ExportCard[]>;
+  for (const zone of ZONE_NAMES) {
+    zones[zone] = [];
+    for (const card of view.zones[zone]) {
+      const printing = context.catalog.printing(card.grpId);
+      if (!printing) {
+        unknownCards.push(card.grpId);
+        continue;
+      }
+      zones[zone].push({ quantity: card.quantity, ...printing });
+    }
+  }
+  return { text: formatDeckText(view.name, zones), unknownCards };
+}
+
+/**
+ * Chooses the printing for one line. Set and collector number narrow the choice; among what
+ * is left, a printing already in the deck wins, then the newest. A choice among several is
+ * reported back as picked.
+ */
+function pickPrinting(
+  line: DeckLine,
+  inDeck: ReadonlySet<number>,
+  catalog: CardCatalog,
+): { printing: CardPrinting; picked: boolean } | string {
+  const all = catalog.printings(line.name);
+  if (all.length === 0) return `no card named "${line.name}"`;
+  const same = (a: string, b: string | undefined) => !b || a.toLowerCase() === b.toLowerCase();
+  const matches = all.filter(
+    (p) => same(p.set, line.set) && same(p.collectorNumber, line.collectorNumber),
+  );
+  const where = [line.set, line.collectorNumber].filter(Boolean).join(" ");
+  const newest = matches.reduce<CardPrinting | undefined>(
+    (best, p) => (best && best.grpId > p.grpId ? best : p),
+    undefined,
+  );
+  const chosen = matches.find((p) => inDeck.has(p.grpId)) ?? newest;
+  if (!chosen) return `no printing of "${line.name}" is ${where}`;
+  return { printing: chosen, picked: matches.length > 1 };
+}
+
+function cardsIn(body: DeckBody): Set<number> {
+  return new Set(ZONE_NAMES.flatMap((zone) => [...zoneCards(body, zone).keys()]));
+}
+
+async function edit(
+  context: DeckContext,
+  deckId: string,
+  deck: RawDeck,
+  changes: readonly CardChange[],
+  name: string | undefined,
+  dryRun: boolean,
+): Promise<UpdateDeckResult> {
   const { body, diff } = applyChanges(deck.body, changes);
   const oldName = String(deck.summary["Name"] ?? "");
-  const newName = input.name?.trim();
-  if (input.name !== undefined && !newName)
-    throw new DeckEditError("The deck name cannot be empty");
+  const newName = name?.trim();
+  if (name !== undefined && !newName) throw new DeckEditError("The deck name cannot be empty");
   const renamed = newName && newName !== oldName ? { from: oldName, to: newName } : undefined;
-  if (diff.length === 0 && !renamed)
+  if (diff.length === 0 && !renamed) {
     throw new DeckEditError("These changes leave the deck as it is");
+  }
   const edited: RawDeck = {
     summary: renamed ? { ...deck.summary, Name: renamed.to } : deck.summary,
     body,
   };
-  const dryRun = input.dryRun ?? true;
   let after = edited;
   let note: string | undefined;
   if (!dryRun) {

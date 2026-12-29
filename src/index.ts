@@ -1,7 +1,13 @@
 #!/usr/bin/env bun
 import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js";
 import { withCatalog } from "./arena/cards";
-import { type DeckContext, updateDeck, viewDeck } from "./arena/deck-service";
+import {
+  type DeckContext,
+  exportDeck,
+  importDeck,
+  updateDeck,
+  viewDeck,
+} from "./arena/deck-service";
 import { listDecks } from "./arena/decks";
 import { withSession } from "./arena/index";
 import {
@@ -31,5 +37,7 @@ const server = createServer({
   },
   getDeck: (deckId) => withDeckContext((context) => viewDeck(context, deckId)),
   updateDeck: (deckId, input) => withDeckContext((context) => updateDeck(context, deckId, input)),
+  exportDeck: (deckId) => withDeckContext((context) => exportDeck(context, deckId)),
+  importDeck: (deckId, input) => withDeckContext((context) => importDeck(context, deckId, input)),
 });
 await server.connect(new StdioServerTransport());

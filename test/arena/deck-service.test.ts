@@ -1,7 +1,13 @@
 import { describe, expect, test } from "bun:test";
 import type { CardCatalog, CardPrinting } from "../../src/arena/cards";
 import { DeckEditError } from "../../src/arena/deck-edit";
-import { type DeckContext, updateDeck, viewDeck } from "../../src/arena/deck-service";
+import {
+  type DeckContext,
+  exportDeck,
+  importDeck,
+  updateDeck,
+  viewDeck,
+} from "../../src/arena/deck-service";
 import { CmdType } from "../../src/gen/envelope_pb";
 
 const id = "e780ec2f-3683-4140-b906-0d06bff538e2";
@@ -12,6 +18,7 @@ const printings: CardPrinting[] = [
 ];
 const catalog: CardCatalog = {
   nameOf: (grpId) => printings.find((p) => p.grpId === grpId)?.name,
+  printing: (grpId) => printings.find((p) => p.grpId === grpId),
   printings: (name) => printings.filter((p) => p.name.toLowerCase() === name.toLowerCase()),
 };
 
@@ -146,5 +153,65 @@ describe("updateDeck", () => {
     const { context } = fakeServer([{ cardId: 10, quantity: 4 }]);
     await expect(updateDeck(context, id, { changes: [] })).rejects.toBeInstanceOf(DeckEditError);
     await expect(updateDeck(context, id, { changes: [], name: "  " })).rejects.toThrow("empty");
+  });
+});
+
+describe("exportDeck", () => {
+  test("writes the game's format and lists unknown cards", async () => {
+    const { context } = fakeServer([
+      { cardId: 10, quantity: 4 },
+      { cardId: 99, quantity: 1 },
+    ]);
+    const { text, unknownCards } = await exportDeck(context, id);
+    expect(text).toBe("About\nName Red Deck\n\nDeck\n4 Lightning Strike (M19) 152\n");
+    expect(unknownCards).toEqual([99]);
+  });
+});
+
+describe("importDeck", () => {
+  test("replaces the zones, keeping the printing already in the deck", async () => {
+    const { context, sent } = fakeServer([
+      { cardId: 11, quantity: 2 },
+      { cardId: 20, quantity: 1 },
+    ]);
+    const result = await importDeck(context, id, {
+      text: "Deck\n3 Lightning Strike\n\nSideboard\n2 Shock (M21) 159\n",
+    });
+    expect(result.saved).toBe(false);
+    expect(result.deck.zones.main).toEqual([{ grpId: 11, name: "Lightning Strike", quantity: 3 }]);
+    expect(result.deck.zones.sideboard).toEqual([{ grpId: 20, name: "Shock", quantity: 2 }]);
+    expect(result.picked).toEqual([
+      { line: 2, grpId: 11, name: "Lightning Strike", set: "DMU", collectorNumber: "137" },
+    ]);
+    expect(sent).not.toContain(CmdType.DECK_UPSERT_DECK_V3);
+  });
+
+  test("uses the newest printing for a card not in the deck and saves on request", async () => {
+    const { context } = fakeServer([{ cardId: 20, quantity: 4 }]);
+    const result = await importDeck(context, id, { text: "4 Lightning Strike", dryRun: false });
+    expect(result.saved).toBe(true);
+    expect(result.deck.zones.main).toEqual([{ grpId: 11, name: "Lightning Strike", quantity: 4 }]);
+    expect(result.changes).toEqual([
+      { zone: "main", grpId: 20, name: "Shock", before: 4, after: 0 },
+      { zone: "main", grpId: 11, name: "Lightning Strike", before: 0, after: 4 },
+    ]);
+  });
+
+  test("stops on any line it cannot read or match, saving nothing", async () => {
+    const { context, sent } = fakeServer([{ cardId: 10, quantity: 4 }]);
+    const attempt = importDeck(context, id, {
+      text: "4 Lightning Strike (M19) 152\nfour Shock\n2 Nope\n1 Shock (XXX) 1",
+      dryRun: false,
+    });
+    await expect(attempt).rejects.toThrow(
+      /line 2: cannot read "four Shock".*line 3: no card named "Nope".*line 4: no printing of "Shock" is XXX 1/,
+    );
+    expect(sent).not.toContain(CmdType.DECK_UPSERT_DECK_V3);
+  });
+
+  test("round-trips an export", async () => {
+    const { context } = fakeServer([{ cardId: 10, quantity: 4 }]);
+    const { text } = await exportDeck(context, id);
+    await expect(importDeck(context, id, { text })).rejects.toThrow("leave the deck as it is");
   });
 });

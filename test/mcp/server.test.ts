@@ -16,6 +16,8 @@ async function connect(overrides: Partial<ServerDeps> = {}) {
     listDecks: async () => [],
     getDeck: async () => deck,
     updateDeck: async () => ({ saved: false, renamed: undefined, changes: [], deck }),
+    exportDeck: async () => ({ text: "Deck\n1 A\n", unknownCards: [] }),
+    importDeck: async () => ({ saved: false, renamed: undefined, changes: [], deck, picked: [] }),
     ...overrides,
   });
   const client = new Client({ name: "test", version: "0" });
@@ -134,4 +136,29 @@ test("update_deck rejects bad input before calling the server", async () => {
   });
   expect(result.isError).toBe(true);
   expect(called).toBe(false);
+});
+
+test("export_deck returns the text and warns about unknown cards", async () => {
+  const client = await connect({
+    exportDeck: async () => ({ text: "Deck\n1 A\n", unknownCards: [7] }),
+  });
+  const result = await client.callTool({ name: "export_deck", arguments: { deck_id: deck.id } });
+  expect(result.content).toEqual([
+    {
+      type: "text",
+      text: "Deck\n1 A\n\nLeft out cards the local card database does not know (grpId): 7",
+    },
+  ]);
+});
+
+test("import_deck previews by default", async () => {
+  let dryRun: boolean | undefined;
+  const client = await connect({
+    importDeck: async (_, input) => {
+      dryRun = input.dryRun;
+      return { saved: false, renamed: undefined, changes: [], deck, picked: [] };
+    },
+  });
+  await client.callTool({ name: "import_deck", arguments: { deck_id: deck.id, text: "1 A" } });
+  expect(dryRun).toBe(true);
 });

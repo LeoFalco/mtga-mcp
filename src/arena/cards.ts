@@ -13,11 +13,17 @@ export interface CardPrinting {
 /** Card names from the client's card database (SQLite), in one language with English fallback. */
 export interface CardCatalog {
   nameOf(grpId: number): string | undefined;
+  /** Name, set and collector number of one card. */
+  printing(grpId: number): CardPrinting | undefined;
   /** Every non-token printing whose name matches, ignoring case and accents. */
   printings(name: string): CardPrinting[];
 }
 
-export const emptyCatalog: CardCatalog = { nameOf: () => undefined, printings: () => [] };
+export const emptyCatalog: CardCatalog = {
+  nameOf: () => undefined,
+  printing: () => undefined,
+  printings: () => [],
+};
 
 /** Loc rows: 1 is the display name, 0 a formatted variant, 2 the name without accents. */
 const NAME_ORDER = "CASE l.Formatted WHEN 1 THEN 0 WHEN 0 THEN 1 ELSE 2 END";
@@ -44,14 +50,26 @@ export function openCatalog(db: Database, language: Language): CardCatalog {
        ORDER BY c.GrpId DESC`,
     ),
   );
+  const printingQuery = prepareEach(["Cards"], () =>
+    db.query<{ set: string; collectorNumber: string }, [number]>(
+      `SELECT COALESCE(ExpansionCode, '') AS "set", COALESCE(CollectorNumber, '') AS collectorNumber
+       FROM Cards WHERE GrpId = ?`,
+    ),
+  )[0];
+  const nameOf = (grpId: number) => {
+    for (const query of nameQueries) {
+      const name = query.get(grpId)?.name;
+      if (name) return name;
+    }
+    return undefined;
+  };
   return {
-    nameOf: (grpId) => {
-      for (const query of nameQueries) {
-        const name = query.get(grpId)?.name;
-        if (name) return name;
-      }
-      return undefined;
+    printing: (grpId) => {
+      const row = printingQuery?.get(grpId);
+      const name = nameOf(grpId);
+      return row && name ? { grpId, name, ...row } : undefined;
     },
+    nameOf,
     printings: (name) => {
       for (const query of printingQueries) {
         const rows = query.all(name.trim());

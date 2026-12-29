@@ -8,13 +8,15 @@ service: use it on your own account at your own risk.
 
 ## Status
 
-| Tool          | What it does                                                                        |
-| ------------- | ----------------------------------------------------------------------------------- |
-| `list_decks`  | Lists the decks saved in your Arena account.                                        |
-| `get_deck`    | Shows the cards of one deck by zone, with names and Arena card ids (`grpId`).       |
-| `update_deck` | Adds, removes or sets cards and renames a deck. Previews unless `dry_run` is false. |
+| Tool          | What it does                                                                            |
+| ------------- | --------------------------------------------------------------------------------------- |
+| `list_decks`  | Lists the decks saved in your Arena account.                                            |
+| `get_deck`    | Shows the cards of one deck by zone, with names and Arena card ids (`grpId`).           |
+| `update_deck` | Adds, removes or sets cards and renames a deck. Previews unless `dry_run` is false.     |
+| `export_deck` | Writes a deck as text in MTG Arena's export format.                                     |
+| `import_deck` | Replaces a deck's cards with a list in that format. Previews unless `dry_run` is false. |
 
-`update_deck` overwrites the deck on your account when it saves. It does not check format
+`update_deck` and `import_deck` overwrite the deck on your account when they save. It does not check format
 legality or whether you own the cards; the game shows such a deck as invalid. Creating and
 deleting decks are not supported yet.
 
