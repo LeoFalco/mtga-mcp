@@ -36,14 +36,21 @@ export const emptyCatalog: CardCatalog = {
   printings: () => [],
 };
 
-/**
- * Loc rows: 1 is the display name, 0 a plain variant, 2 the name without accents. The display
- * name can hold rich text tags (an Alchemy sprite, italics), so a name without tags comes
- * first: "A-Hagra Constrictor" rather than the sprite tag, as the game's export writes it.
- */
+/** Loc rows: 1 is the display name, 0 a plain variant, 2 the name without accents. */
 const nameOrder = (alias: string) =>
-  `(instr(${alias}.Loc, '<') > 0), CASE ${alias}.Formatted WHEN 1 THEN 0 WHEN 0 THEN 1 ELSE 2 END`;
+  `CASE ${alias}.Formatted WHEN 1 THEN 0 WHEN 0 THEN 1 ELSE 2 END`;
 const NAME_ORDER = nameOrder("l");
+
+/**
+ * The display name can hold rich text tags: an Alchemy card starts with the arena_a sprite,
+ * which the game's export writes as "A-", and a few names use italics. This gives the text.
+ */
+export function plainName(name: string): string {
+  return name
+    .replace(/<sprite[^>]*name="arena_a"[^>]*>/g, "A-")
+    .replace(/<[^>]*>/g, "")
+    .trim();
+}
 
 export function openCatalog(db: Database, language: Language): CardCatalog {
   const languages = language === "enUS" ? ["enUS"] : [language, "enUS"];
@@ -51,13 +58,14 @@ export function openCatalog(db: Database, language: Language): CardCatalog {
   const nameQueries = prepareEach(languages, (lang) =>
     db.query<{ name: string }, [number]>(
       `SELECT l.Loc AS name FROM Cards c JOIN Localizations_${lang} l ON l.LocId = c.TitleId
-       WHERE c.GrpId = ? ORDER BY ${NAME_ORDER} LIMIT 1`,
+       WHERE c.GrpId = ? AND COALESCE(l.Loc, '') <> '' ORDER BY ${NAME_ORDER} LIMIT 1`,
     ),
   );
   const printingQueries = prepareEach(languages, (lang) =>
     db.query<CardPrinting, [string]>(
       `SELECT c.GrpId AS grpId,
-              (SELECT l2.Loc FROM Localizations_${lang} l2 WHERE l2.LocId = c.TitleId
+              (SELECT l2.Loc FROM Localizations_${lang} l2
+               WHERE l2.LocId = c.TitleId AND COALESCE(l2.Loc, '') <> ''
                ORDER BY ${nameOrder("l2")} LIMIT 1) AS name,
               COALESCE(c.ExpansionCode, '') AS "set",
               COALESCE(c.CollectorNumber, '') AS collectorNumber
@@ -81,14 +89,15 @@ export function openCatalog(db: Database, language: Language): CardCatalog {
   const nameOf = (grpId: number) => {
     for (const query of nameQueries) {
       const name = query.get(grpId)?.name;
-      if (name) return name;
+      if (name) return plainName(name);
     }
     return undefined;
   };
   return {
     printing: (grpId) => {
       const row = printingQuery?.get(grpId);
-      const name = nameQueries.at(-1)?.get(grpId)?.name ?? nameOf(grpId);
+      const english = nameQueries.at(-1)?.get(grpId)?.name;
+      const name = english ? plainName(english) : nameOf(grpId);
       return row && name ? { grpId, name, ...row } : undefined;
     },
     nameOf,
@@ -96,7 +105,8 @@ export function openCatalog(db: Database, language: Language): CardCatalog {
     printings: (name) => {
       for (const query of printingQueries) {
         const rows = query.all(name.trim());
-        if (rows.length > 0) return rows;
+        if (rows.length > 0)
+          return rows.map((row) => ({ ...row, name: plainName(row.name ?? "") }));
       }
       return [];
     },

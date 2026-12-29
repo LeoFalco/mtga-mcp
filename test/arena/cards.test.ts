@@ -3,7 +3,7 @@ import { expect, test } from "bun:test";
 import { mkdir, mkdtemp } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { openCatalog, withCatalog } from "../../src/arena/cards";
+import { openCatalog, plainName, withCatalog } from "../../src/arena/cards";
 
 function fakeCardDb(db: Database): Database {
   db.run(
@@ -20,12 +20,16 @@ function fakeCardDb(db: Database): Database {
   card.run(12, 101, "NEO", "141", 0);
   card.run(13, 100, "TKN", "1", 1);
   card.run(14, 102, "ZNR", "105", 0);
+  card.run(15, 103, "SPG", "1", 0);
   const en = db.prepare("INSERT INTO Localizations_enUS VALUES (?, ?, ?)");
   en.run(100, 1, "Lightning Strike");
   en.run(101, 1, "Éclair");
   en.run(101, 2, "Eclair");
   en.run(102, 1, '<sprite="SpriteSheet_MiscIcons" name="arena_a">Hagra Constrictor');
   en.run(102, 0, "A-Hagra Constrictor");
+  en.run(103, 0, "");
+  en.run(103, 1, "<i>Galaxy</i>-Class Côte");
+  en.run(103, 2, "Galaxy-Class Cote");
   db.prepare("INSERT INTO Localizations_ptBR VALUES (?, ?, ?)").run(100, 1, "Golpe Relampejante");
   return db;
 }
@@ -64,10 +68,21 @@ test("withCatalog reads the installation's card database and knows nothing witho
   expect(await withCatalog(["/missing"], "enUS", async (c) => c.nameOf(10))).toBeUndefined();
 });
 
-test("prefers a name without rich text tags, as the game's export writes it", () => {
+test("names come without rich text tags, keeping accents, as the game's export writes them", () => {
   const catalog = openCatalog(fakeCardDb(new Database(":memory:")), "enUS");
   expect(catalog.nameOf(14)).toBe("A-Hagra Constrictor");
+  expect(catalog.nameOf(15)).toBe("Galaxy-Class Côte");
+  expect(catalog.printing(15)?.name).toBe("Galaxy-Class Côte");
   expect(catalog.printings("A-Hagra Constrictor")).toEqual([
     { grpId: 14, name: "A-Hagra Constrictor", set: "ZNR", collectorNumber: "105" },
   ]);
+  expect(catalog.printings("Galaxy-Class Cote")[0]?.name).toBe("Galaxy-Class Côte");
+});
+
+test("plainName turns the Alchemy sprite into A- and drops other tags", () => {
+  expect(plainName('<sprite="SpriteSheet_MiscIcons" name="arena_a">Hagra Constrictor')).toBe(
+    "A-Hagra Constrictor",
+  );
+  expect(plainName("<nobr>Type-2</nobr> Phaser")).toBe("Type-2 Phaser");
+  expect(plainName("Shock")).toBe("Shock");
 });
