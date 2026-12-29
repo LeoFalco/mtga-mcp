@@ -170,15 +170,23 @@ export interface DeckCheck {
   readonly wildcards: { common: number; uncommon: number; rare: number; mythic: number };
   /** Cards the local card database does not know, so they could not be checked. */
   readonly unchecked: number[];
+  readonly note?: string;
 }
 
 /** A full playset; owning it also covers cards a deck may hold any number of, as in the game. */
 const PLAYSET = 4;
 
+interface TitleNeed {
+  grpId: number;
+  rarity: number;
+  zones: Record<ZoneName, number>;
+}
+
 /**
  * Compares a deck with the player's collection the way the game's deck builder does: copies
- * count by card title, so any printing will do, and basic lands are never missing. Format
- * legality and deck size are not checked.
+ * count by card title, so any printing will do, and basic lands are never missing. The
+ * companion also sits in the sideboard, so it is counted once. Format legality and deck size
+ * are not checked.
  */
 export async function checkDeck(
   context: DeckContext,
@@ -188,47 +196,69 @@ export async function checkDeck(
   const deck = await getDeck(context.client, deckId);
   const ownedCards = await collection(context.client);
   const ownedByTitle = new Map<number, number>();
+  let ownedUnknown = 0;
   for (const [grpId, count] of ownedCards) {
     const titleId = context.catalog.details(grpId)?.titleId;
-    if (titleId !== undefined) ownedByTitle.set(titleId, (ownedByTitle.get(titleId) ?? 0) + count);
+    if (typeof titleId === "number") {
+      ownedByTitle.set(titleId, (ownedByTitle.get(titleId) ?? 0) + count);
+    } else ownedUnknown++;
   }
-  const needed = new Map<number, { grpId: number; rarity: number; count: number }>();
+  const needs = new Map<number, TitleNeed>();
   const unchecked: number[] = [];
   for (const zone of ZONE_NAMES) {
     for (const [grpId, count] of zoneCards(deck.body, zone)) {
       const details = context.catalog.details(grpId);
-      if (!details) {
+      if (!details || typeof details.titleId !== "number") {
         if (!unchecked.includes(grpId)) unchecked.push(grpId);
         continue;
       }
       if (details.rarity === 1) continue;
-      const entry = needed.get(details.titleId) ?? { grpId, rarity: details.rarity, count: 0 };
-      entry.count += count;
-      needed.set(details.titleId, entry);
+      let need = needs.get(details.titleId);
+      if (!need) {
+        need = {
+          grpId,
+          rarity: details.rarity,
+          zones: { main: 0, sideboard: 0, command: 0, companion: 0 },
+        };
+        needs.set(details.titleId, need);
+      }
+      // The cheapest wildcard that crafts a printing the deck uses.
+      if (details.rarity < need.rarity) {
+        need.rarity = details.rarity;
+        need.grpId = grpId;
+      }
+      need.zones[zone] += count;
     }
   }
   const missing: MissingCard[] = [];
   const wildcards = { common: 0, uncommon: 0, rare: 0, mythic: 0 };
-  for (const [titleId, entry] of needed) {
+  for (const [titleId, need] of needs) {
+    const { main, sideboard, command, companion } = need.zones;
+    const count = main + command + Math.max(sideboard, companion);
     const owned = ownedByTitle.get(titleId) ?? 0;
-    const short = owned >= PLAYSET ? 0 : Math.max(0, entry.count - owned);
+    const short = owned >= PLAYSET ? 0 : Math.max(0, count - owned);
     if (short === 0) continue;
-    const rarity = RARITIES[entry.rarity as keyof typeof RARITIES] ?? "unknown";
+    const rarity = RARITIES[need.rarity as keyof typeof RARITIES] ?? "unknown";
     if (rarity in wildcards) wildcards[rarity as keyof typeof wildcards] += short;
     missing.push({
-      grpId: entry.grpId,
-      name: context.catalog.nameOf(entry.grpId),
+      grpId: need.grpId,
+      name: context.catalog.nameOf(need.grpId),
       rarity,
-      needed: entry.count,
+      needed: count,
       owned,
       missing: short,
     });
   }
+  const note =
+    ownedUnknown > 0 && missing.length > 0
+      ? `The collection has ${ownedUnknown} cards the local card database does not know (the game may need an update), so some cards listed as missing may be owned.`
+      : undefined;
   return {
     complete: missing.length === 0 && unchecked.length === 0,
     missing,
     wildcards,
     unchecked,
+    ...(note ? { note } : {}),
   };
 }
 

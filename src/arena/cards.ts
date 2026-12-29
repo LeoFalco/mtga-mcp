@@ -69,7 +69,7 @@ export function openCatalog(db: Database, language: Language): CardCatalog {
   )[0];
   const detailsQuery = prepareEach(["Cards"], () =>
     db.query<CardDetails, [number]>(
-      "SELECT TitleId AS titleId, COALESCE(Rarity, 0) AS rarity FROM Cards WHERE GrpId = ?",
+      "SELECT TitleId AS titleId, COALESCE(Rarity, 0) AS rarity FROM Cards WHERE GrpId = ? AND TitleId IS NOT NULL",
     ),
   )[0];
   const nameOf = (grpId: number) => {

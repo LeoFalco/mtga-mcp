@@ -27,6 +27,8 @@ const catalog: CardCatalog = {
       11: { titleId: 100, rarity: 2 },
       20: { titleId: 200, rarity: 5 },
       30: { titleId: 300, rarity: 1 },
+      40: { titleId: 400, rarity: 4 },
+      41: { titleId: 400, rarity: 3 },
     })[grpId],
   printings: (name) => printings.filter((p) => p.name.toLowerCase() === name.toLowerCase()),
 };
@@ -398,5 +400,49 @@ describe("checkDeck", () => {
     expect(result.missing).toEqual([]);
     expect(result.unchecked).toEqual([99]);
     expect(result.complete).toBe(false);
+  });
+});
+
+describe("checkDeck edge cases", () => {
+  function withZones(zones: Record<string, { cardId: number; quantity: number }[]>) {
+    const made = fakeServer([]);
+    const request = made.context.client.request;
+    const context: DeckContext = {
+      ...made.context,
+      client: {
+        request: async (type, payload) =>
+          type === CmdType.DECK_GET_DECK
+            ? { MainDeck: [], Sideboard: [], CommandZone: [], Companions: [], ...zones }
+            : request(type, payload),
+      },
+    };
+    return context;
+  }
+
+  test("counts a companion that is also in the sideboard once", async () => {
+    const context = withZones({
+      Sideboard: [{ cardId: 20, quantity: 1 }],
+      Companions: [{ cardId: 20, quantity: 1 }],
+    });
+    const result = await checkDeck(context, id, async () => new Map([[20, 1]]));
+    expect(result.complete).toBe(true);
+  });
+
+  test("uses the cheapest rarity among the printings the deck uses", async () => {
+    const context = withZones({
+      MainDeck: [{ cardId: 40, quantity: 2 }],
+      Sideboard: [{ cardId: 41, quantity: 2 }],
+    });
+    const result = await checkDeck(context, id, async () => new Map());
+    expect(result.missing).toEqual([
+      { grpId: 41, name: undefined, rarity: "uncommon", needed: 4, owned: 0, missing: 4 },
+    ]);
+    expect(result.wildcards.uncommon).toBe(4);
+  });
+
+  test("warns when owned cards are unknown to the local database", async () => {
+    const context = withZones({ MainDeck: [{ cardId: 20, quantity: 2 }] });
+    const result = await checkDeck(context, id, async () => new Map([[95000, 4]]));
+    expect(result.note).toContain("1 cards the local card database does not know");
   });
 });
