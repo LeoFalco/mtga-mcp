@@ -18,6 +18,7 @@ async function connect(overrides: Partial<ServerDeps> = {}) {
     updateDeck: async () => ({ saved: false, renamed: undefined, changes: [], deck }),
     exportDeck: async () => ({ text: "Deck\n1 A\n", unknownCards: [] }),
     createDeck: async () => ({ saved: false, deck, picked: [] }),
+    deleteDeck: async () => ({ deleted: false, deck }),
     checkDeck: async () => ({
       complete: true,
       missing: [],
@@ -204,4 +205,24 @@ test("check_deck is read-only and returns the check", async () => {
   expect(tools.tools.find((t) => t.name === "check_deck")?.annotations?.readOnlyHint).toBe(true);
   const result = await client.callTool({ name: "check_deck", arguments: { deck_id: deck.id } });
   expect(result.isError).toBeFalsy();
+});
+
+test("delete_deck previews by default and passes the confirmation through", async () => {
+  const seen: unknown[] = [];
+  const client = await connect({
+    deleteDeck: async (_, input) => {
+      seen.push(input);
+      return { deleted: false, deck };
+    },
+  });
+  const tools = await client.listTools();
+  expect(tools.tools.find((t) => t.name === "delete_deck")?.annotations?.destructiveHint).toBe(
+    true,
+  );
+  await client.callTool({ name: "delete_deck", arguments: { deck_id: deck.id } });
+  await client.callTool({
+    name: "delete_deck",
+    arguments: { deck_id: deck.id, confirm_name: "X", dry_run: false },
+  });
+  expect(seen).toEqual([{ dryRun: true }, { confirmName: "X", dryRun: false }]);
 });

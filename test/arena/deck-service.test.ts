@@ -6,6 +6,7 @@ import {
   checkDeck,
   createDeck,
   type DeckContext,
+  deleteDeckById,
   exportDeck,
   importDeck,
   updateDeck,
@@ -593,5 +594,64 @@ describe("checkDeck legality", () => {
       checked: false,
       reason: 'The server has no format named "Standard"',
     });
+  });
+});
+
+describe("deleteDeckById", () => {
+  function deletable(answer: unknown = "Success") {
+    const made = fakeServer([{ cardId: 10, quantity: 4 }]);
+    const request = made.context.client.request;
+    let gone = false;
+    const sent: CmdType[] = [];
+    const context: DeckContext = {
+      ...made.context,
+      client: {
+        request: async (type, payload) => {
+          sent.push(type);
+          if (type === CmdType.DECK_DELETE_DECK) {
+            gone = true;
+            return answer;
+          }
+          if (type === CmdType.DECK_GET_DECK_SUMMARIES_V3 && gone) return { Summaries: [] };
+          return request(type, payload);
+        },
+      },
+    };
+    return { context, sent };
+  }
+
+  test("only shows the deck by default", async () => {
+    const { context, sent } = deletable();
+    const result = await deleteDeckById(context, id, {});
+    expect(result.deleted).toBe(false);
+    expect(result.deck.name).toBe("Red Deck");
+    expect(result.note).toContain('confirm_name "Red Deck"');
+    expect(sent).not.toContain(CmdType.DECK_DELETE_DECK);
+  });
+
+  test("refuses without the exact name", async () => {
+    const { context, sent } = deletable();
+    await expect(deleteDeckById(context, id, { dryRun: false })).rejects.toThrow(
+      "Nothing was deleted",
+    );
+    await expect(
+      deleteDeckById(context, id, { dryRun: false, confirmName: "red deck" }),
+    ).rejects.toThrow("Nothing was deleted");
+    expect(sent).not.toContain(CmdType.DECK_DELETE_DECK);
+  });
+
+  test("deletes with the displayed name and checks the deck is gone", async () => {
+    const { context, sent } = deletable();
+    const result = await deleteDeckById(context, id, { dryRun: false, confirmName: " Red Deck " });
+    expect(result).toMatchObject({ deleted: true });
+    expect(result.note).toBeUndefined();
+    expect(sent.filter((t) => t === CmdType.DECK_DELETE_DECK)).toHaveLength(1);
+  });
+
+  test("fails when the server does not confirm", async () => {
+    const { context } = deletable("Failure");
+    await expect(
+      deleteDeckById(context, id, { dryRun: false, confirmName: "Red Deck" }),
+    ).rejects.toThrow("did not confirm");
   });
 });

@@ -6,6 +6,7 @@ import {
   checkDeck,
   createDeck,
   type DeckContext,
+  deleteDeckById,
   exportDeck,
   importDeck,
   updateDeck,
@@ -44,6 +45,8 @@ const server = createServer({
   exportDeck: (deckId) => withDeckContext((context) => exportDeck(context, deckId)),
   importDeck: (deckId, input) => withDeckContext((context) => importDeck(context, deckId, input)),
   createDeck: (input) => withDeckContext((context) => createDeck(context, input)),
+  deleteDeck: (deckId, input) =>
+    withDeckContext((context) => deleteDeckById(context, deckId, input)),
   checkDeck: (deckId) =>
     withDeckContext((context) =>
       checkDeck(context, deckId, { collection: getCollection, formats: getFormats }),

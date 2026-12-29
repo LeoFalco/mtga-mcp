@@ -7,6 +7,8 @@ import {
   DECK_FORMATS,
   type DeckCheck,
   type DeckView,
+  type DeleteDeckInput,
+  type DeleteDeckResult,
   type ImportDeckInput,
   type ImportDeckResult,
   type UpdateDeckInput,
@@ -22,6 +24,7 @@ export interface ServerDeps {
   readonly importDeck: (deckId: string, input: ImportDeckInput) => Promise<ImportDeckResult>;
   readonly createDeck: (input: CreateDeckInput) => Promise<CreateDeckResult>;
   readonly checkDeck: (deckId: string) => Promise<DeckCheck>;
+  readonly deleteDeck: (deckId: string, input: DeleteDeckInput) => Promise<DeleteDeckResult>;
 }
 
 const zone = z.enum(ZONE_NAMES as [ZoneName, ...ZoneName[]]);
@@ -148,6 +151,31 @@ export function createServer(deps: ServerDeps): McpServer {
         deps.importDeck(deck_id, {
           text,
           ...(name === undefined ? {} : { name }),
+          dryRun: dry_run,
+        }),
+      ),
+  );
+
+  server.registerTool(
+    "delete_deck",
+    {
+      title: "Delete deck",
+      description:
+        "Deletes a deck from the account. This cannot be undone. Without dry_run false it only shows the deck that would be deleted. To delete, first show the user the deck and get their explicit confirmation in chat, then call with dry_run false and confirm_name set to the deck's exact name as the user confirmed it; never fill confirm_name without that confirmation. Fails while the game is open.",
+      inputSchema: {
+        deck_id: deckId,
+        confirm_name: z
+          .string()
+          .optional()
+          .describe("The deck's exact name, as the user confirmed it; required to delete"),
+        dry_run: z.boolean().default(true).describe("Preview only; false deletes the deck"),
+      },
+      annotations: { readOnlyHint: false, destructiveHint: true, openWorldHint: true },
+    },
+    ({ deck_id, confirm_name, dry_run }) =>
+      run(() =>
+        deps.deleteDeck(deck_id, {
+          ...(confirm_name === undefined ? {} : { confirmName: confirm_name }),
           dryRun: dry_run,
         }),
       ),

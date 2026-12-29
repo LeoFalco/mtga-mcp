@@ -119,6 +119,11 @@ Wildcard balances are not in any plain read call found so far: they arrive with 
 (1), the call the game makes when a session starts, and in inventory update messages.
 `Currency_GetCurrencies` (800) returns gold, gems and tokens only.
 
+## Deleting a deck
+
+`Deck_DeleteDeck` (403) takes `{"DeckId": "<guid>"}` and answers with the JSON string
+`"Success"` (the client compares it case-insensitively). There is no undo.
+
 ## Formats
 
 `GetFormats` (6) takes an empty request and, unlike the deck calls, answers with a protobuf
