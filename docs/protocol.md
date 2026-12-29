@@ -121,8 +121,9 @@ Wildcard balances are not in any plain read call found so far: they arrive with 
 
 ## Deleting a deck
 
-`Deck_DeleteDeck` (403) takes `{"DeckId": "<guid>"}` and answers with the JSON string
-`"Success"` (the client compares it case-insensitively). There is no undo.
+`Deck_DeleteDeck` (403) takes `{"DeckId": "<guid>"}` and answers with the plain text
+`Success` in `json_payload`, not JSON (the client reads it with
+`StringUtils.DeserializeString` and compares it case-insensitively). There is no undo.
 
 ## Formats
 

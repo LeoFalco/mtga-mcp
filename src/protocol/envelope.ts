@@ -95,12 +95,20 @@ export function decodeResponse(bytes: Uint8Array): DecodedResponse {
   if (response.payload.case !== "jsonPayload") {
     return { kind: "result", transId, payload: undefined };
   }
+  let text: string;
   try {
     const raw = response.compressed ? inflate(response.payload.value) : response.payload.value;
-    const text = decoder.decode(raw);
-    return { kind: "result", transId, payload: text.length === 0 ? undefined : JSON.parse(text) };
+    text = decoder.decode(raw);
   } catch (error) {
     throw new ResponseDecodeError(messageOf(error), transId);
+  }
+  if (text.length === 0) return { kind: "result", transId, payload: undefined };
+  try {
+    return { kind: "result", transId, payload: JSON.parse(text) };
+  } catch {
+    // Some replies are plain text, such as "Success" from Deck_DeleteDeck; the game reads
+    // those with StringUtils.DeserializeString.
+    return { kind: "result", transId, payload: text };
   }
 }
 

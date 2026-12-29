@@ -1,7 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import { create, fromBinary, toBinary } from "@bufbuild/protobuf";
 import { CmdSchema, CmdType, ResponseSchema } from "../../src/gen/envelope_pb";
-import { decodeResponse, encodeCommand } from "../../src/protocol/envelope";
+import { decodeResponse, encodeCommand, ProtobufPayload } from "../../src/protocol/envelope";
 
 const json = (value: unknown) => new TextEncoder().encode(JSON.stringify(value));
 
@@ -36,6 +36,26 @@ describe("decodeResponse", () => {
       transId: "abc",
       payload: { ok: true },
     });
+  });
+
+  test("returns a plain text payload as it is, like the game's string replies", () => {
+    const bytes = encode({
+      rawTransId: "x",
+      payload: { case: "jsonPayload", value: new TextEncoder().encode("Success") },
+    });
+    expect(decodeResponse(bytes)).toEqual({ kind: "result", transId: "x", payload: "Success" });
+  });
+
+  test("returns a protobuf payload with its type", () => {
+    const bytes = encode({
+      rawTransId: "x",
+      payload: {
+        case: "protobufPayload",
+        value: { typeUrl: "type/x", value: new Uint8Array([8, 1]) },
+      },
+    });
+    const decoded = decodeResponse(bytes);
+    expect(decoded.kind === "result" && decoded.payload).toBeInstanceOf(ProtobufPayload);
   });
 
   test("gunzips compressed payloads", () => {
