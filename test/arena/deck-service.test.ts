@@ -2,6 +2,7 @@ import { describe, expect, test } from "bun:test";
 import type { CardCatalog, CardPrinting } from "../../src/arena/cards";
 import { DeckEditError } from "../../src/arena/deck-edit";
 import {
+  checkDeck,
   createDeck,
   type DeckContext,
   exportDeck,
@@ -20,6 +21,13 @@ const printings: CardPrinting[] = [
 const catalog: CardCatalog = {
   nameOf: (grpId) => printings.find((p) => p.grpId === grpId)?.name,
   printing: (grpId) => printings.find((p) => p.grpId === grpId),
+  details: (grpId) =>
+    ({
+      10: { titleId: 100, rarity: 2 },
+      11: { titleId: 100, rarity: 2 },
+      20: { titleId: 200, rarity: 5 },
+      30: { titleId: 300, rarity: 1 },
+    })[grpId],
   printings: (name) => printings.filter((p) => p.name.toLowerCase() === name.toLowerCase()),
 };
 
@@ -353,5 +361,42 @@ describe("createDeck", () => {
       createDeck(context, { name: "X", format: "Standard", text: "1 Nope" }),
     ).rejects.toThrow('no card named "Nope"');
     expect(sent).not.toContain(CmdType.DECK_UPSERT_DECK_V3);
+  });
+});
+
+describe("checkDeck", () => {
+  const owning = (cards: [number, number][]) => async () => new Map(cards);
+
+  test("counts copies by card across printings and zones, skipping basic lands", async () => {
+    const { context } = fakeServer([
+      { cardId: 10, quantity: 3 },
+      { cardId: 20, quantity: 2 },
+      { cardId: 30, quantity: 20 },
+    ]);
+    const result = await checkDeck(
+      context,
+      id,
+      owning([
+        [11, 2],
+        [20, 1],
+      ]),
+    );
+    expect(result.complete).toBe(false);
+    expect(result.missing).toEqual([
+      { grpId: 10, name: "Lightning Strike", rarity: "common", needed: 3, owned: 2, missing: 1 },
+      { grpId: 20, name: "Shock", rarity: "mythic", needed: 2, owned: 1, missing: 1 },
+    ]);
+    expect(result.wildcards).toEqual({ common: 1, uncommon: 0, rare: 0, mythic: 1 });
+  });
+
+  test("a full playset covers any number of copies, and unknown cards are reported", async () => {
+    const { context } = fakeServer([
+      { cardId: 10, quantity: 12 },
+      { cardId: 99, quantity: 1 },
+    ]);
+    const result = await checkDeck(context, id, owning([[10, 4]]));
+    expect(result.missing).toEqual([]);
+    expect(result.unchecked).toEqual([99]);
+    expect(result.complete).toBe(false);
   });
 });

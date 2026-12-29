@@ -5,6 +5,7 @@ import {
   type CreateDeckInput,
   type CreateDeckResult,
   DECK_FORMATS,
+  type DeckCheck,
   type DeckView,
   type ImportDeckInput,
   type ImportDeckResult,
@@ -20,6 +21,7 @@ export interface ServerDeps {
   readonly exportDeck: (deckId: string) => Promise<{ text: string; unknownCards: number[] }>;
   readonly importDeck: (deckId: string, input: ImportDeckInput) => Promise<ImportDeckResult>;
   readonly createDeck: (input: CreateDeckInput) => Promise<CreateDeckResult>;
+  readonly checkDeck: (deckId: string) => Promise<DeckCheck>;
 }
 
 const zone = z.enum(ZONE_NAMES as [ZoneName, ...ZoneName[]]);
@@ -149,6 +151,18 @@ export function createServer(deps: ServerDeps): McpServer {
           dryRun: dry_run,
         }),
       ),
+  );
+
+  server.registerTool(
+    "check_deck",
+    {
+      title: "Check deck against collection",
+      description:
+        "Lists the cards of a deck the player does not own enough copies of, and the wildcards by rarity needed to craft them. Copies count by card, any printing; basic lands are skipped. Does not show the wildcard balance and does not check format legality. Fails while the game is open.",
+      inputSchema: { deck_id: deckId },
+      annotations: { readOnlyHint: true, openWorldHint: true },
+    },
+    ({ deck_id }) => run(() => deps.checkDeck(deck_id)),
   );
 
   server.registerTool(
