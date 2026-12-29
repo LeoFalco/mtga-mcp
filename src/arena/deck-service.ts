@@ -55,6 +55,8 @@ export interface UpdateDeckResult {
   readonly renamed: { readonly from: string; readonly to: string } | undefined;
   readonly changes: DeckChangeView[];
   readonly deck: DeckView;
+  /** Set when the save worked but reading the deck back did not. */
+  readonly note?: string;
 }
 
 export interface DeckContext {
@@ -91,9 +93,20 @@ export async function updateDeck(
     body,
   };
   const dryRun = input.dryRun ?? true;
-  if (!dryRun) await saveDeck(context.client, edited);
-  const after = dryRun ? edited : await getDeck(context.client, deckId);
+  let after = edited;
+  let note: string | undefined;
+  if (!dryRun) {
+    await saveDeck(context.client, edited);
+    // The deck is saved now; a failed read-back must not look like a failed save, or a retry
+    // would apply the changes twice.
+    try {
+      after = await getDeck(context.client, deckId);
+    } catch {
+      note = "Saved. Reading the deck back failed, so this shows the deck as sent.";
+    }
+  }
   return {
+    ...(note ? { note } : {}),
     saved: !dryRun,
     renamed: renamed && {
       from: localizeText(renamed.from, context.translate),

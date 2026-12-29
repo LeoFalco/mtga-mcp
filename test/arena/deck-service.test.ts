@@ -87,6 +87,29 @@ describe("updateDeck", () => {
     expect(sent.filter((t) => t === CmdType.DECK_UPSERT_DECK_V3)).toHaveLength(1);
   });
 
+  test("reports a save as saved when only the read-back fails", async () => {
+    const { context } = fakeServer([{ cardId: 10, quantity: 4 }]);
+    let saved = false;
+    const request = context.client.request;
+    const flaky = {
+      ...context,
+      client: {
+        request: async (type: CmdType, payload: unknown) => {
+          if (type === CmdType.DECK_UPSERT_DECK_V3) saved = true;
+          else if (saved) throw new Error("connection lost");
+          return request(type, payload);
+        },
+      },
+    };
+    const result = await updateDeck(flaky, id, {
+      changes: [{ action: "add", card: 10, count: 1 }],
+      dryRun: false,
+    });
+    expect(result.saved).toBe(true);
+    expect(result.note).toContain("Saved");
+    expect(result.deck.zones.main).toEqual([{ grpId: 10, name: "Lightning Strike", quantity: 5 }]);
+  });
+
   test("picks the printing already in the deck", async () => {
     const { context } = fakeServer([{ cardId: 11, quantity: 2 }]);
     const result = await updateDeck(context, id, {

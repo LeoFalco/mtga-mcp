@@ -13,6 +13,15 @@ export interface ServerDeps {
 const zone = z.enum(ZONE_NAMES as [ZoneName, ...ZoneName[]]);
 type ZoneName = (typeof ZONE_NAMES)[number];
 
+/** Arena deck ids are GUIDs; not every one has RFC version bits, so the check is loose. */
+const deckId = z
+  .string()
+  .regex(
+    /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i,
+    "Expected a deck id (GUID)",
+  )
+  .describe("Deck id from list_decks");
+
 const change = z.object({
   action: z
     .enum(["add", "remove", "set"])
@@ -46,7 +55,7 @@ export function createServer(deps: ServerDeps): McpServer {
       title: "Get deck",
       description:
         "Shows the cards of one deck by zone (main, sideboard, command, companion), with names and grpIds. Fails while the game is open.",
-      inputSchema: { deck_id: z.string().uuid().describe("Deck id from list_decks") },
+      inputSchema: { deck_id: deckId },
       annotations: { readOnlyHint: true, openWorldHint: true },
     },
     ({ deck_id }) => run(() => deps.getDeck(deck_id)),
@@ -59,7 +68,7 @@ export function createServer(deps: ServerDeps): McpServer {
       description:
         "Adds, removes or sets cards in a deck and can rename it. By default it only previews the result (dry_run true); call again with dry_run false to save. Saving overwrites the deck on the account. It does not check format legality or card ownership. Fails while the game is open.",
       inputSchema: {
-        deck_id: z.string().uuid().describe("Deck id from list_decks"),
+        deck_id: deckId,
         changes: z.array(change).default([]),
         name: z.string().optional().describe("New deck name"),
         dry_run: z.boolean().default(true).describe("Preview only; false saves the deck"),
