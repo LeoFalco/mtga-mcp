@@ -1,0 +1,6 @@
+node_modules/
+# Decompiled client code: never commit it.
+re/
+.env
+*.log
+coverage/
