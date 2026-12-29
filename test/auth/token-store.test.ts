@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, test } from "bun:test";
-import { copyFile, mkdtemp, readdir, rename, rm } from "node:fs/promises";
+import { copyFile, mkdtemp, readdir, rename, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import type { OAuthTokens } from "../../src/auth/oauth";
 import { defaultTokenPath, fileTokenStore, type ReplaceOps } from "../../src/auth/token-store";
 
@@ -93,18 +93,30 @@ describe("fileTokenStore", () => {
     expect(await readdir(dir)).toEqual(["session.json"]);
   });
 
-  test("fails on other rename errors and removes the temporary file", async () => {
-    const dir = await tempDir();
+  test("keeps the rotated token when the file cannot be replaced", async () => {
+    const path = join(await tempDir(), "session.json");
+    await fileTokenStore(path).save("r1");
     const ops: ReplaceOps = {
       rename: async () => {
         throw Object.assign(new Error("no space"), { code: "ENOSPC" });
       },
       copyFile,
     };
-    await expect(fileTokenStore(join(dir, "session.json"), { ops }).save("r1")).rejects.toThrow(
-      "no space",
-    );
-    expect(await readdir(dir)).toEqual([]);
+    const tokens = await fileTokenStore(path, { ops }).rotate(async () => ({
+      accessToken: "a",
+      refreshToken: "r2",
+    }));
+    expect(tokens?.refreshToken).toBe("r2");
+    // The recovery copy wins over the spent token, and the next save cleans it up.
+    expect(await fileTokenStore(path).load()).toBe("r2");
+    await fileTokenStore(path).save("r3");
+    expect(await readdir(dirname(path))).toEqual(["session.json"]);
+  });
+
+  test("ignores a half-written session file", async () => {
+    const path = join(await tempDir(), "session.json");
+    await writeFile(path, '{"refreshTok');
+    expect(await fileTokenStore(path).load()).toBeUndefined();
   });
 
   test("honors MTGA_MCP_HOME", () => {

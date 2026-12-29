@@ -27,7 +27,10 @@ test("runs tasks one at a time and releases the lock", async () => {
     withFileLock(path, task("a"), { retryMs: 5 }),
     withFileLock(path, task("b"), { retryMs: 5 }),
   ]);
-  expect(order).toEqual(["a start", "a end", "b start", "b end"]);
+  // Either may go first, but never both at once.
+  const first = order[0]?.split(" ")[0];
+  const second = first === "a" ? "b" : "a";
+  expect(order).toEqual([`${first} start`, `${first} end`, `${second} start`, `${second} end`]);
   expect(await exists(path)).toBe(false);
 });
 
@@ -47,6 +50,36 @@ test("removes a stale lock left by a dead process", async () => {
   const old = new Date(Date.now() - 120_000);
   await utimes(path, old, old);
   expect(await withFileLock(path, async () => "ran", { staleMs: 60_000 })).toBe("ran");
+});
+
+test("only one of two waiters takes over a stale lock", async () => {
+  const path = await lockPath();
+  await writeFile(path, "dead");
+  const old = new Date(Date.now() - 120_000);
+  await utimes(path, old, old);
+  let running = 0;
+  let overlap = false;
+  const task = async () => {
+    running++;
+    if (running > 1) overlap = true;
+    await Bun.sleep(20);
+    running--;
+  };
+  await Promise.all([
+    withFileLock(path, task, { retryMs: 2 }),
+    withFileLock(path, task, { retryMs: 2 }),
+    withFileLock(path, task, { retryMs: 2 }),
+  ]);
+  expect(overlap).toBe(false);
+  expect(await exists(path)).toBe(false);
+});
+
+test("does not remove a lock that another run took over", async () => {
+  const path = await lockPath();
+  await withFileLock(path, async () => {
+    await writeFile(path, "someone else");
+  });
+  expect(await Bun.file(path).text()).toBe("someone else");
 });
 
 test("gives up after the timeout while another process holds the lock", async () => {

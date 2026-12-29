@@ -22,6 +22,9 @@ export class AuthError extends Error {
 
 type Fetch = (input: string, init: RequestInit) => Promise<Response>;
 
+/** Well below the token lock's stale age, so a hung call never outlives its lock. */
+export const TOKEN_TIMEOUT_MS = 20_000;
+
 /** OAuth client for the Wizards account service, mirroring the game client's token calls. */
 export class WizardsAuth {
   constructor(
@@ -41,6 +44,7 @@ export class WizardsAuth {
     const basic = btoa(`${this.config.clientId}:${this.config.clientSecret}`);
     const response = await this.fetchFn(new URL("auth/oauth/token", this.config.baseUrl).href, {
       method: "POST",
+      signal: AbortSignal.timeout(TOKEN_TIMEOUT_MS),
       headers: {
         Authorization: `Basic ${basic}`,
         "Content-Type": "application/x-www-form-urlencoded",

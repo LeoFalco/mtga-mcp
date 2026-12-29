@@ -1,6 +1,6 @@
-import { chmod, copyFile, mkdir, rename, rm, writeFile } from "node:fs/promises";
+import { chmod, copyFile, mkdir, readdir, rename, rm, stat, writeFile } from "node:fs/promises";
 import { homedir } from "node:os";
-import { dirname, join } from "node:path";
+import { basename, dirname, join } from "node:path";
 import { errorCode, type LockOptions, withFileLock } from "./file-lock";
 import type { OAuthTokens } from "./oauth";
 
@@ -38,8 +38,12 @@ const RENAME_ATTEMPTS = 5;
 
 /**
  * Keeps only the refresh token. The file is created owner-only (on POSIX; Windows uses the
- * profile folder ACL) and replaced atomically, so a crash never leaves a half-written token.
- * Writes and rotations hold `<path>.lock` so processes on the same machine take turns.
+ * profile folder ACL) and replaced atomically. Writes and rotations hold `<path>.lock` so
+ * processes on the same machine take turns.
+ *
+ * A write that fails part way leaves its temporary file (`<path>.<pid>.tmp`) in place, and
+ * load() reads the newest readable copy, so a rotated token is never lost: the old one is
+ * already spent on the server.
  */
 export function fileTokenStore(
   path: string = defaultTokenPath(),
@@ -47,28 +51,36 @@ export function fileTokenStore(
 ): TokenStore {
   const ops = options.ops ?? { rename, copyFile };
   const locked = <T>(task: () => Promise<T>) => withFileLock(`${path}.lock`, task, options.lock);
+  const dir = dirname(path);
+  const tempPattern = new RegExp(`^${escapeRegExp(basename(path))}\\.\\d+\\.tmp$`);
+
+  const leftovers = async () => {
+    try {
+      return (await readdir(dir))
+        .filter((name) => tempPattern.test(name))
+        .map((name) => join(dir, name));
+    } catch {
+      return [];
+    }
+  };
 
   const load = async () => {
-    const file = Bun.file(path);
-    if (!(await file.exists())) return undefined;
-    const data: unknown = await file.json();
-    if (typeof data === "object" && data !== null && "refreshToken" in data) {
-      const { refreshToken } = data;
-      if (typeof refreshToken === "string") return refreshToken;
-    }
-    return undefined;
+    // A leftover only exists when a write failed after the token was rotated (a successful
+    // write removes them all), so it is newer than the main file.
+    const recovered = (await Promise.all((await leftovers()).map(readCopy)))
+      .filter((copy) => copy !== undefined)
+      .sort((x, y) => y.mtime - x.mtime)[0];
+    return recovered?.refreshToken ?? (await readCopy(path))?.refreshToken;
   };
 
   const write = async (refreshToken: string) => {
-    await mkdir(dirname(path), { recursive: true, mode: 0o700 });
+    await mkdir(dir, { recursive: true, mode: 0o700 });
     const temp = `${path}.${process.pid}.tmp`;
     await writeFile(temp, JSON.stringify({ refreshToken }), { mode: 0o600 });
     await chmod(temp, 0o600);
-    try {
-      await replace(ops, temp, path);
-    } finally {
-      await rm(temp, { force: true });
-    }
+    await replace(ops, temp, path);
+    // Saved: older leftovers can go. Nobody else writes while we hold the lock.
+    await Promise.all((await leftovers()).map((file) => rm(file, { force: true })));
   };
 
   return {
@@ -79,17 +91,41 @@ export function fileTokenStore(
         const stored = await load();
         if (!stored) return undefined;
         const tokens = await refresh(stored);
-        await write(tokens.refreshToken);
+        try {
+          await write(tokens.refreshToken);
+        } catch {
+          // The temporary copy stays on disk and the next load picks it up.
+          console.error("mtga-mcp: could not replace the session file; kept a recovery copy.");
+        }
         return tokens;
       }),
-    clear: () => locked(() => rm(path, { force: true })),
+    clear: () =>
+      locked(async () => {
+        await Promise.all([path, ...(await leftovers())].map((file) => rm(file, { force: true })));
+      }),
   };
+}
+
+/** One saved copy; a missing, unreadable or half-written file counts as no copy. */
+async function readCopy(
+  file: string,
+): Promise<{ refreshToken: string; mtime: number } | undefined> {
+  try {
+    const [info, data] = await Promise.all([stat(file), Bun.file(file).json() as Promise<unknown>]);
+    if (typeof data === "object" && data !== null && "refreshToken" in data) {
+      const { refreshToken } = data;
+      if (typeof refreshToken === "string") return { refreshToken, mtime: info.mtimeMs };
+    }
+  } catch {
+    // Fall through.
+  }
+  return undefined;
 }
 
 /**
  * Renames `temp` over `path`, retrying while Windows reports the target busy. As a last
- * resort it copies over the target: the old token is already spent on the server, so a
- * non-atomic write is better than losing the new one.
+ * resort it copies over the target; if the copy is cut short, `temp` is still there and
+ * load() prefers the newest readable copy.
  */
 async function replace(ops: ReplaceOps, temp: string, path: string): Promise<void> {
   for (let attempt = 1; ; attempt++) {
@@ -103,4 +139,8 @@ async function replace(ops: ReplaceOps, temp: string, path: string): Promise<voi
     }
   }
   await ops.copyFile(temp, path);
+}
+
+function escapeRegExp(text: string): string {
+  return text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 }

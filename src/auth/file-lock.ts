@@ -1,4 +1,4 @@
-import { mkdir, rm, stat, writeFile } from "node:fs/promises";
+import { mkdir, readFile, rm, stat, writeFile } from "node:fs/promises";
 import { dirname } from "node:path";
 
 export class LockTimeoutError extends Error {
@@ -6,34 +6,57 @@ export class LockTimeoutError extends Error {
 }
 
 export interface LockOptions {
-  /** A lock older than this is left over from a process that died, and is removed. */
+  /**
+   * A lock older than this was left by a process that died, and is taken over. Keep it well
+   * above the longest task: the token refresh has its own, shorter timeout.
+   */
   readonly staleMs?: number;
   /** How long to wait for another process before giving up. */
   readonly timeoutMs?: number;
   readonly retryMs?: number;
 }
 
+/** Windows answers these while a file is being deleted or is open in another process. */
+const BUSY = new Set(["EPERM", "EACCES", "EBUSY"]);
+
 /**
  * Runs `task` while holding `lockPath`, a file created exclusively, so processes on the
- * same machine take turns. The lock is removed when the task ends, even when it fails.
+ * same machine take turns. The file holds a unique owner id; it is removed when the task
+ * ends, even when it fails, and only if it still belongs to this run.
  */
 export async function withFileLock<T>(
   lockPath: string,
   task: () => Promise<T>,
   options: LockOptions = {},
 ): Promise<T> {
+  const owner = `${process.pid}:${crypto.randomUUID()}`;
+  await acquire(lockPath, owner, options);
+  try {
+    return await task();
+  } finally {
+    await release(lockPath, owner);
+  }
+}
+
+async function acquire(lockPath: string, owner: string, options: LockOptions): Promise<void> {
   const staleMs = options.staleMs ?? 60_000;
   const deadline = Date.now() + (options.timeoutMs ?? 30_000);
   await mkdir(dirname(lockPath), { recursive: true, mode: 0o700 });
   for (;;) {
     try {
-      await writeFile(lockPath, String(process.pid), { flag: "wx", mode: 0o600 });
-      break;
+      await writeFile(lockPath, owner, { flag: "wx", mode: 0o600 });
+      return;
     } catch (error) {
-      if (errorCode(error) !== "EEXIST") throw error;
+      const code = errorCode(error) ?? "";
+      if (code !== "EEXIST" && !BUSY.has(code)) throw error;
     }
-    if (await isStale(lockPath, staleMs)) {
-      await rm(lockPath, { force: true });
+    const held = await inspect(lockPath);
+    if (held === "gone") continue;
+    if (
+      held &&
+      Date.now() - held.mtime > staleMs &&
+      (await takeOver(lockPath, held.owner, staleMs))
+    ) {
       continue;
     }
     if (Date.now() >= deadline) {
@@ -43,19 +66,52 @@ export async function withFileLock<T>(
     }
     await Bun.sleep(options.retryMs ?? 100);
   }
+}
+
+/** The current holder, "gone" when the lock was just released, undefined when unreadable. */
+async function inspect(
+  lockPath: string,
+): Promise<{ owner: string; mtime: number } | "gone" | undefined> {
   try {
-    return await task();
-  } finally {
-    await rm(lockPath, { force: true });
+    const [info, owner] = await Promise.all([stat(lockPath), readFile(lockPath, "utf8")]);
+    return { owner, mtime: info.mtimeMs };
+  } catch (error) {
+    return errorCode(error) === "ENOENT" ? "gone" : undefined;
   }
 }
 
-async function isStale(lockPath: string, staleMs: number): Promise<boolean> {
+/**
+ * Removes a stale lock. A short guard file, created exclusively like the lock itself, makes
+ * sure only one waiter does it; that waiter checks the holder again first, so a lock that a
+ * new process took in the meantime is left alone. (A rename is no guard on Windows: two
+ * processes can both rename the same file.)
+ */
+async function takeOver(lockPath: string, staleOwner: string, staleMs: number): Promise<boolean> {
+  const guard = `${lockPath}.takeover`;
   try {
-    return Date.now() - (await stat(lockPath)).mtimeMs > staleMs;
+    await writeFile(guard, "", { flag: "wx", mode: 0o600 });
   } catch {
-    // Released between our attempt and stat: try again at once.
+    // A waiter that died while holding the guard leaves it behind; clear it once it is old.
+    const info = await stat(guard).catch(() => undefined);
+    if (info && Date.now() - info.mtimeMs > staleMs) await rm(guard, { force: true });
+    return false;
+  }
+  try {
+    const held = await inspect(lockPath);
+    if (held === "gone") return true;
+    if (held?.owner !== staleOwner) return false;
+    await rm(lockPath, { force: true });
     return true;
+  } finally {
+    await rm(guard, { force: true });
+  }
+}
+
+async function release(lockPath: string, owner: string): Promise<void> {
+  try {
+    if ((await readFile(lockPath, "utf8")) === owner) await rm(lockPath, { force: true });
+  } catch {
+    // Already gone, or taken over after this run was judged stale.
   }
 }
 
