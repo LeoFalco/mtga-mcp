@@ -74,6 +74,22 @@ describe("FrontDoorClient", () => {
     expect(await pending).toEqual({ ok: true });
   });
 
+  test("reads a reply framed with the JSON format bits as a Response, as the game does", async () => {
+    const server = new FakeServer();
+    const client = await FrontDoorClient.connect(server.factory);
+    const pending = client.request(CmdType.AUTHENTICATE, {});
+    const sent = server.received[0];
+    if (!sent) throw new Error("nothing was sent");
+    const reply = create(ResponseSchema, {
+      rawTransId: sent.transId,
+      payload: { case: "jsonPayload", value: new TextEncoder().encode('{"ok":1}') },
+    });
+    server.send(
+      encodeFrame(MessageType.Msg, SerializationFormat.Json, toBinary(ResponseSchema, reply)),
+    );
+    expect(await pending).toEqual({ ok: 1 });
+  });
+
   test("rejects at once a reply for its request that cannot be decoded", async () => {
     const server = new FakeServer();
     const client = await FrontDoorClient.connect(server.factory);
