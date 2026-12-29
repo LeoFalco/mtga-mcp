@@ -186,7 +186,7 @@ test("create_deck previews by default and rejects unknown formats", async () => 
   expect(dryRun).toBe(true);
   const bad = await client.callTool({
     name: "create_deck",
-    arguments: { name: "X", format: "Vintage", text: "1 A" },
+    arguments: { name: "X", format: "Gladiator", text: "1 A" },
   });
   expect(bad.isError).toBe(true);
 });

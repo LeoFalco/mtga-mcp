@@ -166,7 +166,6 @@ export const DECK_FORMATS = [
   "TraditionalTimeless",
   "Brawl",
   "HistoricBrawl",
-  "Gladiator",
 ] as const;
 
 export interface CreateDeckInput {
@@ -201,10 +200,9 @@ export async function createDeck(
   if ((input.text === undefined) === (input.copyFrom === undefined)) {
     throw new DeckEditError("Give either text or copy_from");
   }
+  const key = nameKey(name);
   const taken = (await listDecks(context.client)).some((deck) =>
-    [deck.name, localizeText(deck.name, context.translate)].some(
-      (other) => other.trim().toLowerCase() === name.toLowerCase(),
-    ),
+    [deck.name, localizeText(deck.name, context.translate)].some((other) => nameKey(other) === key),
   );
   if (taken) throw new DeckEditError(`A deck named "${name}" already exists`);
   let body: DeckBody;
@@ -225,8 +223,17 @@ export async function createDeck(
       }));
     }
   }
+  const cards = ZONE_NAMES.flatMap((zone) => [...zoneCards(body, zone).keys()]);
+  if (cards.length === 0) throw new DeckEditError("The deck to copy has no cards");
+  // A copy keeps the source's tile; otherwise the first commander or main deck card, as the game.
+  const baseTile = base?.["DeckTileId"];
   const tileId =
-    [...zoneCards(body, "command").keys()][0] ?? [...zoneCards(body, "main").keys()][0] ?? 0;
+    typeof baseTile === "number" && baseTile > 0
+      ? baseTile
+      : ([...zoneCards(body, "command").keys()][0] ??
+        [...zoneCards(body, "main").keys()][0] ??
+        cards[0] ??
+        0);
   const deckId = newId();
   const deck: RawDeck = {
     summary: newDeckSummary({
@@ -246,6 +253,11 @@ export async function createDeck(
     const note = "Saved. Reading the deck back failed, so this shows the deck as sent.";
     return { saved: true, deck: toView(deck, context), picked, note };
   }
+}
+
+/** Compares deck names the way people read them: case, accents form and spacing aside. */
+function nameKey(name: string): string {
+  return name.normalize("NFC").replace(/\s+/g, " ").trim().toLowerCase();
 }
 
 /** Reads a deck list into cards per zone; any line it cannot read or match stops it. */

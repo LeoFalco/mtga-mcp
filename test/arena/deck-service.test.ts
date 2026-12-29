@@ -312,10 +312,39 @@ describe("createDeck", () => {
     expect(result.deck.zones.main).toEqual([{ grpId: 10, name: "Lightning Strike", quantity: 4 }]);
   });
 
+  test("a copy keeps the source's tile", async () => {
+    const { context } = fakeServer([{ cardId: 10, quantity: 4 }]);
+    const payloads: { Summary?: { DeckTileId?: number } }[] = [];
+    const request = context.client.request;
+    const source = (await request(CmdType.DECK_GET_DECK_SUMMARIES_V3, {})) as {
+      Summaries: Record<string, unknown>[];
+    };
+    const first = source.Summaries[0];
+    if (first) first["DeckTileId"] = 20;
+    const spy: DeckContext = {
+      ...context,
+      client: {
+        request: async (type, payload) => {
+          payloads.push(payload as { Summary?: { DeckTileId?: number } });
+          return request(type, payload);
+        },
+      },
+    };
+    await createDeck(spy, { name: "Copy", format: "Standard", copyFrom: id, dryRun: false }, newId);
+    expect(payloads.find((p) => p?.Summary)?.Summary?.DeckTileId).toBe(20);
+  });
+
+  test("refuses to copy a deck with no cards", async () => {
+    const { context } = fakeServer([]);
+    await expect(
+      createDeck(context, { name: "Copy", format: "Standard", copyFrom: id }),
+    ).rejects.toThrow("no cards");
+  });
+
   test("refuses a name in use, also in its display form, and bad input", async () => {
     const { context, sent } = fakeServer([{ cardId: 10, quantity: 4 }]);
     await expect(
-      createDeck(context, { name: " red deck ", format: "Standard", text: "1 Shock" }),
+      createDeck(context, { name: " red   DECK ", format: "Standard", text: "1 Shock" }),
     ).rejects.toThrow("already exists");
     await expect(createDeck(context, { name: "X", format: "Standard" })).rejects.toThrow(
       "either text or copy_from",
