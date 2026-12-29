@@ -1,4 +1,5 @@
 import { CmdType } from "../gen/envelope_pb";
+import type { DeckBody } from "./deck-edit";
 
 export interface DeckSummary {
   readonly id: string;
@@ -42,4 +43,62 @@ function attribute(attributes: unknown, name: string): string | undefined {
     if (key === name && typeof value === "string") return value;
   }
   return undefined;
+}
+
+export class DeckNotFoundError extends Error {
+  override readonly name = "DeckNotFoundError";
+
+  constructor(deckId: string) {
+    super(`No deck with id ${deckId}`);
+  }
+}
+
+/** A deck as the server sends it: the summary and the card lists, unknown fields included. */
+export interface RawDeck {
+  readonly summary: Record<string, unknown>;
+  readonly body: DeckBody;
+}
+
+export async function getDeck(client: Requester, deckId: string): Promise<RawDeck> {
+  const response = await client.request(CmdType.DECK_GET_DECK_SUMMARIES_V3, {});
+  const summaries = (response as { Summaries?: unknown } | undefined)?.Summaries;
+  if (!Array.isArray(summaries)) throw new Error("Unexpected deck list response from the server");
+  const wanted = deckId.toLowerCase();
+  const summary = summaries.find(
+    (item) => String((item as { DeckId?: unknown } | null)?.DeckId ?? "").toLowerCase() === wanted,
+  );
+  if (!summary || typeof summary !== "object") throw new DeckNotFoundError(deckId);
+  const body = await client.request(CmdType.DECK_GET_DECK, { DeckId: deckId });
+  if (typeof body !== "object" || body === null || Array.isArray(body)) {
+    throw new Error("Unexpected deck response from the server");
+  }
+  return { summary: summary as Record<string, unknown>, body: body as DeckBody };
+}
+
+/**
+ * Saves a deck over the existing one with the same id, the way the game's deck builder does:
+ * the whole summary and body are sent, so start from what getDeck returned.
+ */
+export async function saveDeck(
+  client: Requester,
+  deck: RawDeck,
+  now: Date = new Date(),
+): Promise<unknown> {
+  return client.request(CmdType.DECK_UPSERT_DECK_V3, {
+    Summary: withLastUpdated(deck.summary, now),
+    Deck: deck.body,
+    ActionType: "Updated",
+  });
+}
+
+/** The LastUpdated attribute holds a JSON string, the same as the game writes. */
+function withLastUpdated(summary: Record<string, unknown>, now: Date): Record<string, unknown> {
+  const value = JSON.stringify(now.toISOString());
+  const attributes = Array.isArray(summary["Attributes"]) ? [...summary["Attributes"]] : [];
+  const index = attributes.findIndex(
+    (item) => (item as { name?: unknown } | null)?.name === "LastUpdated",
+  );
+  if (index >= 0) attributes[index] = { ...(attributes[index] as object), value };
+  else attributes.push({ name: "LastUpdated", value });
+  return { ...summary, Attributes: attributes };
 }

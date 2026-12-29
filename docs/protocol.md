@@ -55,13 +55,33 @@ disconnects the other session; this project stops instead.
 
 ## 6. Decks
 
-| Command                  | Id  | Request                         |
-| ------------------------ | --- | ------------------------------- |
-| `DeckGetDeckSummariesV3` | 411 | `{}`                            |
-| `DeckUpsertDeckV3`       | 412 | `{ Summary, Deck, ActionType }` |
-| `DeckDeleteDeck`         | 403 | `{ DeckId }`                    |
+All deck calls carry JSON. The game's `AwsDeckServiceWrapper` uses these:
 
-Cards in a deck are Arena card ids (`grpId`) with a quantity.
+| Command                  | Id  | Request                         | Reply                  |
+| ------------------------ | --- | ------------------------------- | ---------------------- |
+| `DeckGetDeck`            | 400 | `{ DeckId }`                    | deck body              |
+| `DeckGetDeckSummariesV3` | 411 | `{}`                            | `{ Summaries: [...] }` |
+| `DeckUpsertDeckV3`       | 412 | `{ Summary, Deck, ActionType }` | the saved summary      |
+| `DeckDeleteDeck`         | 403 | `{ DeckId }`                    | `"Success"`            |
+
+A deck body has `MainDeck`, `Sideboard`, `CommandZone` and `Companions`, each a list of
+`{ cardId, quantity }` where `cardId` is the Arena card id (`grpId`), plus `CardSkins`
+(`{ GrpId, CCV }`).
+
+A summary has `DeckId`, `Name`, `Description`, `DeckTileId`, `DeckArtId`,
+`PreferredCosmetics` and `Attributes`, a list of `{ name, value }` pairs such as `Format`,
+`Version` and `LastUpdated`; date values are JSON strings inside the string.
+
+Upsert replaces the whole deck: the summary and the full body. With the `DeckId` of an
+existing deck it updates it; `ActionType` is sent as a string (`"Updated"`,
+`"CreatedNew"`, `"Imported"`, ...). This project starts from what the server returned and
+changes only the cards and the name, so fields it does not know are kept.
+
+Card names live in the client's card database,
+`MTGA_Data/Downloads/Raw/Raw_CardDatabase_<hash>.mtga` (SQLite): `Cards.GrpId` gives a
+`TitleId`, looked up in `Localizations_<language>(LocId, Formatted, Loc)`. `Formatted` 1 is
+the display name and 2 the same name without accents. A name usually has several printings
+(`ExpansionCode`, `CollectorNumber`), each with its own `grpId`.
 
 ## 7. Localized names
 

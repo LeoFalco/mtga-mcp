@@ -9,7 +9,9 @@ import "google/protobuf/struct.proto";
 
 enum CmdType {
   CMD_TYPE_AUTHENTICATE = 0;
+  CMD_TYPE_DECK_GET_DECK = 400;
   CMD_TYPE_DECK_GET_DECK_SUMMARIES_V3 = 411;
+  CMD_TYPE_DECK_UPSERT_DECK_V3 = 412;
 }
 
 message Cmd {

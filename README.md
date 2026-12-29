@@ -8,11 +8,15 @@ service: use it on your own account at your own risk.
 
 ## Status
 
-| Tool         | What it does                                 |
-| ------------ | -------------------------------------------- |
-| `list_decks` | Lists the decks saved in your Arena account. |
+| Tool          | What it does                                                                        |
+| ------------- | ----------------------------------------------------------------------------------- |
+| `list_decks`  | Lists the decks saved in your Arena account.                                        |
+| `get_deck`    | Shows the cards of one deck by zone, with names and Arena card ids (`grpId`).       |
+| `update_deck` | Adds, removes or sets cards and renames a deck. Previews unless `dry_run` is false. |
 
-Editing decks comes next.
+`update_deck` overwrites the deck on your account when it saves. It does not check format
+legality or whether you own the cards; the game shows such a deck as invalid. Creating and
+deleting decks are not supported yet.
 
 The server never takes over a session: while MTG Arena is open on the same
 account, tools fail with a message asking you to close the game.
