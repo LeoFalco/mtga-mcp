@@ -35,6 +35,13 @@ test("names cards in the chosen language, with English as fallback", () => {
   expect(pt.nameOf(999)).toBeUndefined();
 });
 
+test("falls back to English when the chosen language has no table", () => {
+  const db = fakeCardDb(new Database(":memory:"));
+  const catalog = openCatalog(db, "koKR");
+  expect(catalog.nameOf(10)).toBe("Lightning Strike");
+  expect(catalog.printings("Lightning Strike")).toHaveLength(2);
+});
+
 test("finds every non-token printing by name, ignoring case and accents", () => {
   const catalog = openCatalog(fakeCardDb(new Database(":memory:")), "enUS");
   expect(catalog.printings("lightning strike").map((p) => p.grpId)).toEqual([11, 10]);

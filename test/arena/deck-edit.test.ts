@@ -69,6 +69,23 @@ describe("applyChanges", () => {
   });
 });
 
+test("keeps unknown fields and unreadable entries, folding repeats", () => {
+  const { body: result } = applyChanges(
+    {
+      MainDeck: [
+        { cardId: 1, quantity: 2, extra: "x" },
+        { cardId: "?", quantity: 1 },
+        { cardId: 1, quantity: 1 },
+      ],
+    },
+    [{ action: "add", grpId: 1, count: 1, zone: "main" }],
+  );
+  expect(result["MainDeck"]).toEqual([
+    { cardId: 1, quantity: 4, extra: "x" },
+    { cardId: "?", quantity: 1 },
+  ]);
+});
+
 test("zoneCards merges repeated entries and skips bad ones", () => {
   const cards = zoneCards(
     { MainDeck: [{ cardId: 1, quantity: 2 }, { cardId: 1, quantity: 1 }, { cardId: "x" }] },

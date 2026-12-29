@@ -111,6 +111,15 @@ test("update_deck saves only with dry_run false", async () => {
   expect(dryRun).toBe(false);
 });
 
+test("get_deck accepts a GUID without RFC version bits", async () => {
+  const client = await connect();
+  const result = await client.callTool({
+    name: "get_deck",
+    arguments: { deck_id: "00000000-0000-0000-0000-000000000000" },
+  });
+  expect(result.isError).toBeFalsy();
+});
+
 test("update_deck rejects bad input before calling the server", async () => {
   let called = false;
   const client = await connect({

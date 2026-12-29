@@ -25,13 +25,13 @@ const NAME_ORDER = "CASE l.Formatted WHEN 1 THEN 0 WHEN 0 THEN 1 ELSE 2 END";
 export function openCatalog(db: Database, language: Language): CardCatalog {
   const languages = language === "enUS" ? ["enUS"] : [language, "enUS"];
   // Every language is one of LANGUAGES, so it is safe in a table name.
-  const nameQueries = languages.map((lang) =>
+  const nameQueries = prepareEach(languages, (lang) =>
     db.query<{ name: string }, [number]>(
       `SELECT l.Loc AS name FROM Cards c JOIN Localizations_${lang} l ON l.LocId = c.TitleId
        WHERE c.GrpId = ? ORDER BY ${NAME_ORDER} LIMIT 1`,
     ),
   );
-  const printingQueries = languages.map((lang) =>
+  const printingQueries = prepareEach(languages, (lang) =>
     db.query<CardPrinting, [string]>(
       `SELECT c.GrpId AS grpId,
               (SELECT l2.Loc FROM Localizations_${lang} l2 WHERE l2.LocId = c.TitleId
@@ -60,6 +60,19 @@ export function openCatalog(db: Database, language: Language): CardCatalog {
       return [];
     },
   };
+}
+
+/** Prepares one query per language, skipping languages whose table is missing. */
+function prepareEach<Q>(languages: readonly string[], prepare: (language: string) => Q): Q[] {
+  const queries: Q[] = [];
+  for (const language of languages) {
+    try {
+      queries.push(prepare(language));
+    } catch {
+      // This client has no table for that language; the English fallback still works.
+    }
+  }
+  return queries;
 }
 
 /**

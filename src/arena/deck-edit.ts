@@ -86,14 +86,7 @@ export function applyChanges(
   }
 
   const result: DeckBody = { ...body };
-  for (const [zone, cards] of zones) {
-    const order: number[] = [];
-    for (const { cardId } of listOf(body, zone)) if (!order.includes(cardId)) order.push(cardId);
-    for (const id of cards.keys()) if (!order.includes(id)) order.push(id);
-    result[ZONES[zone]] = order
-      .map((cardId) => ({ cardId, quantity: cards.get(cardId) ?? 0 }))
-      .filter((card) => card.quantity > 0);
-  }
+  for (const [zone, cards] of zones) result[ZONES[zone]] = rebuildZone(body, zone, cards);
   const diff: ZoneDiff[] = [];
   for (const [key, was] of before) {
     const [zone, id] = key.split(":") as [ZoneName, string];
@@ -104,12 +97,28 @@ export function applyChanges(
   return { body: result, diff };
 }
 
-function listOf(body: DeckBody, zone: ZoneName): DeckCard[] {
+/**
+ * Writes the new quantities into the zone's own entries, so fields this project does not know
+ * stay; repeated entries of one card fold into the first, entries it cannot read are kept as
+ * they are, and new cards go to the end.
+ */
+function rebuildZone(body: DeckBody, zone: ZoneName, cards: Map<number, number>): unknown[] {
   const list = body[ZONES[zone]];
-  if (!Array.isArray(list)) return [];
-  return list.filter(
-    (item): item is DeckCard =>
-      typeof (item as DeckCard | null)?.cardId === "number" &&
-      typeof (item as DeckCard | null)?.quantity === "number",
-  );
+  const out: unknown[] = [];
+  const seen = new Set<number>();
+  for (const item of Array.isArray(list) ? list : []) {
+    const { cardId, quantity } = (item ?? {}) as { cardId?: unknown; quantity?: unknown };
+    if (typeof cardId !== "number" || typeof quantity !== "number") {
+      out.push(item);
+      continue;
+    }
+    if (seen.has(cardId)) continue;
+    seen.add(cardId);
+    const next = cards.get(cardId) ?? 0;
+    if (next > 0) out.push({ ...(item as object), quantity: next });
+  }
+  for (const [cardId, quantity] of cards) {
+    if (!seen.has(cardId) && quantity > 0) out.push({ cardId, quantity });
+  }
+  return out;
 }
