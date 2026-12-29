@@ -62,3 +62,12 @@ disconnects the other session; this project stops instead.
 | `DeckDeleteDeck`         | 403 | `{ DeckId }`                    |
 
 Cards in a deck are Arena card ids (`grpId`) with a quantity.
+
+## 7. Localized names
+
+Precon and other server-made decks carry a localization key instead of a name, as
+`?=?Loc/<key>` (for example `?=?Loc/Decks/Precon/Precon_EPP_GW`); descriptions can do
+the same. The game resolves the key with its own localization database:
+`MTGA_Data/Downloads/Raw/Raw_ClientLocalization_<hash>.mtga`, a SQLite file with a table
+`Loc(Key, Bundle, enUS, ptBR, frFR, itIT, deDE, esES, jaJP, koKR)`. The hash changes on
+client updates, so read the newest file.
