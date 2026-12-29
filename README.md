@@ -19,7 +19,9 @@ service: use it on your own account at your own risk.
 | `check_deck`  | Lists the cards you do not own enough copies of, the wildcards needed, and what breaks the format's rules.  |
 | `delete_deck` | Deletes a deck after you confirm it by name. Previews unless `dry_run` is false; cannot be undone.          |
 
-Every tool that writes previews by default; pass `dry_run: false` to save. `update_deck` and
+`delete_deck` also needs the deck's name typed back as confirmation; the tool cannot tell who
+typed it, so keep your MCP client asking before destructive tools run. Every tool that writes
+previews by default; pass `dry_run: false` to save. `update_deck` and
 `import_deck` overwrite the deck on your account when they save. Saving does not check
 format legality; run `check_deck` for that.
 The server never takes over a session: while MTG Arena is open on the same

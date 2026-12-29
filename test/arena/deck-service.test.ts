@@ -625,7 +625,8 @@ describe("deleteDeckById", () => {
     const result = await deleteDeckById(context, id, {});
     expect(result.deleted).toBe(false);
     expect(result.deck.name).toBe("Red Deck");
-    expect(result.note).toContain('confirm_name "Red Deck"');
+    expect(result.note).toContain("ask them to confirm by typing its name");
+    expect(result.note).not.toContain("Red Deck");
     expect(sent).not.toContain(CmdType.DECK_DELETE_DECK);
   });
 
@@ -646,6 +647,30 @@ describe("deleteDeckById", () => {
     expect(result).toMatchObject({ deleted: true });
     expect(result.note).toBeUndefined();
     expect(sent.filter((t) => t === CmdType.DECK_DELETE_DECK)).toHaveLength(1);
+  });
+
+  test("sends the stored id and reports a deck still listed as not deleted", async () => {
+    const made = fakeServer([{ cardId: 10, quantity: 4 }]);
+    const request = made.context.client.request;
+    const deleted: unknown[] = [];
+    const context: DeckContext = {
+      ...made.context,
+      client: {
+        request: async (type, payload) => {
+          if (type === CmdType.DECK_DELETE_DECK) {
+            deleted.push(payload);
+            return "Success";
+          }
+          return request(type, payload);
+        },
+      },
+    };
+    const result = await deleteDeckById(context, id.toUpperCase(), {
+      dryRun: false,
+      confirmName: "Red Deck",
+    });
+    expect(deleted).toEqual([{ DeckId: id }]);
+    expect(result.deleted).toBe(false);
   });
 
   test("fails when the server does not confirm", async () => {
