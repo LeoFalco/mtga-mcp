@@ -12,3 +12,7 @@ service: use it on your own account at your own risk.
 bun install
 bun run check   # lint, type check and tests
 ```
+
+## License
+
+MIT

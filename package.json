@@ -2,6 +2,7 @@
   "name": "mtga-mcp",
   "version": "0.0.0",
   "private": true,
+  "license": "MIT",
   "type": "module",
   "description": "MCP server to read and edit MTG Arena decks",
   "packageManager": "bun@1.5.0",
