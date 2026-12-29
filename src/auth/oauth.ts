@@ -22,7 +22,7 @@ export class AuthError extends Error {
 
 type Fetch = (input: string, init: RequestInit) => Promise<Response>;
 
-/** Well below the token lock's stale age, so a hung call never outlives its lock. */
+/** Below the token lock's stale age (30 s), so a hung call never outlives its lock. */
 export const TOKEN_TIMEOUT_MS = 20_000;
 
 /** OAuth client for the Wizards account service, mirroring the game client's token calls. */

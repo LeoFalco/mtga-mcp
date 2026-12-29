@@ -11,7 +11,7 @@ export interface LockOptions {
    * above the longest task: the token refresh has its own, shorter timeout.
    */
   readonly staleMs?: number;
-  /** How long to wait for another process before giving up. */
+  /** How long to wait for another process; longer than staleMs, so a dead holder is outwaited. */
   readonly timeoutMs?: number;
   readonly retryMs?: number;
 }
@@ -39,8 +39,8 @@ export async function withFileLock<T>(
 }
 
 async function acquire(lockPath: string, owner: string, options: LockOptions): Promise<void> {
-  const staleMs = options.staleMs ?? 60_000;
-  const deadline = Date.now() + (options.timeoutMs ?? 30_000);
+  const staleMs = options.staleMs ?? 30_000;
+  const deadline = Date.now() + (options.timeoutMs ?? 40_000);
   await mkdir(dirname(lockPath), { recursive: true, mode: 0o700 });
   for (;;) {
     try {

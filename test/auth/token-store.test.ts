@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, test } from "bun:test";
-import { copyFile, mkdtemp, readdir, rename, rm, writeFile } from "node:fs/promises";
+import { copyFile, mkdir, mkdtemp, readdir, rename, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import type { OAuthTokens } from "../../src/auth/oauth";
@@ -111,6 +111,29 @@ describe("fileTokenStore", () => {
     expect(await fileTokenStore(path).load()).toBe("r2");
     await fileTokenStore(path).save("r3");
     expect(await readdir(dirname(path))).toEqual(["session.json"]);
+  });
+
+  test("a stale leftover never outranks a newer main file", async () => {
+    const path = join(await tempDir(), "session.json");
+    await writeFile(`${path}.100.tmp`, JSON.stringify({ refreshToken: "r2", seq: 2 }));
+    await writeFile(path, JSON.stringify({ refreshToken: "r3", seq: 3 }));
+    expect(await fileTokenStore(path).load()).toBe("r3");
+  });
+
+  test("reads files saved before sequence numbers", async () => {
+    const path = join(await tempDir(), "session.json");
+    await writeFile(path, JSON.stringify({ refreshToken: "old" }));
+    expect(await fileTokenStore(path).load()).toBe("old");
+    await fileTokenStore(path).save("new");
+    expect(await fileTokenStore(path).load()).toBe("new");
+  });
+
+  test("reports a session file it cannot read instead of asking for a login", async () => {
+    const path = join(await tempDir(), "session.json");
+    await mkdir(path);
+    await expect(
+      fileTokenStore(path).rotate(async () => ({ accessToken: "a", refreshToken: "r" })),
+    ).rejects.toThrow();
   });
 
   test("ignores a half-written session file", async () => {
