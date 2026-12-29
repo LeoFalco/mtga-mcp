@@ -64,14 +64,16 @@ export function fileTokenStore(
     }
   };
 
-  const latest = async () => {
-    const copies = await Promise.all([path, ...(await leftovers())].map(readCopy));
+  const latest = async (tolerant = false) => {
+    const read = tolerant ? (file: string) => readCopy(file).catch(() => undefined) : readCopy;
+    const copies = await Promise.all([path, ...(await leftovers())].map(read));
     return copies.filter((copy) => copy !== undefined).sort((x, y) => y.seq - x.seq)[0];
   };
 
   /** Writes the complete temporary copy; a failure here means nothing new is on disk. */
   const stage = async (refreshToken: string) => {
-    const seq = ((await latest())?.seq ?? 0) + 1;
+    // An unreadable copy must not block a write, or `bun run login` could never fix it.
+    const seq = ((await latest(true))?.seq ?? 0) + 1;
     await mkdir(dir, { recursive: true, mode: 0o700 });
     const temp = `${path}.${process.pid}.tmp`;
     await writeFile(temp, JSON.stringify({ refreshToken, seq }), { mode: 0o600 });
@@ -123,11 +125,16 @@ export function fileTokenStore(
  */
 async function readCopy(file: string): Promise<{ refreshToken: string; seq: number } | undefined> {
   let data: unknown;
-  try {
-    data = JSON.parse(await readFile(file, "utf8"));
-  } catch (error) {
-    if (errorCode(error) === "ENOENT" || error instanceof SyntaxError) return undefined;
-    throw error;
+  for (let attempt = 1; ; attempt++) {
+    try {
+      data = JSON.parse(await readFile(file, "utf8"));
+      break;
+    } catch (error) {
+      if (errorCode(error) === "ENOENT" || error instanceof SyntaxError) return undefined;
+      // Busy for a moment (antivirus, a rename in progress): try again before giving up.
+      if (!RETRYABLE.has(errorCode(error) ?? "") || attempt >= RENAME_ATTEMPTS) throw error;
+      await Bun.sleep(attempt * 50);
+    }
   }
   if (typeof data !== "object" || data === null) return undefined;
   const { refreshToken, seq } = data as { refreshToken?: unknown; seq?: unknown };

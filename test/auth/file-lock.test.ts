@@ -82,6 +82,35 @@ test("does not remove a lock that another run took over", async () => {
   expect(await Bun.file(path).text()).toBe("someone else");
 });
 
+test("keeps a slow holder's lock fresh", async () => {
+  const path = await lockPath();
+  let holding = false;
+  let overlap = false;
+  await Promise.all([
+    withFileLock(
+      path,
+      async () => {
+        holding = true;
+        await Bun.sleep(120);
+        holding = false;
+      },
+      { staleMs: 60 },
+    ),
+    (async () => {
+      await Bun.sleep(20);
+      await withFileLock(
+        path,
+        async () => {
+          overlap = holding;
+        },
+        { staleMs: 60, retryMs: 5 },
+      );
+    })(),
+  ]);
+  // Without the heartbeat the second run would take over after 60 ms, mid-task.
+  expect(overlap).toBe(false);
+});
+
 test("gives up after the timeout while another process holds the lock", async () => {
   const path = await lockPath();
   await writeFile(path, "123");
