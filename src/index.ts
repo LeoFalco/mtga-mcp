@@ -2,6 +2,7 @@
 import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js";
 import { withCatalog } from "./arena/cards";
 import {
+  createDeck,
   type DeckContext,
   exportDeck,
   importDeck,
@@ -39,5 +40,6 @@ const server = createServer({
   updateDeck: (deckId, input) => withDeckContext((context) => updateDeck(context, deckId, input)),
   exportDeck: (deckId) => withDeckContext((context) => exportDeck(context, deckId)),
   importDeck: (deckId, input) => withDeckContext((context) => importDeck(context, deckId, input)),
+  createDeck: (input) => withDeckContext((context) => createDeck(context, input)),
 });
 await server.connect(new StdioServerTransport());

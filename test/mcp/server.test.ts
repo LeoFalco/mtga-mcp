@@ -17,6 +17,7 @@ async function connect(overrides: Partial<ServerDeps> = {}) {
     getDeck: async () => deck,
     updateDeck: async () => ({ saved: false, renamed: undefined, changes: [], deck }),
     exportDeck: async () => ({ text: "Deck\n1 A\n", unknownCards: [] }),
+    createDeck: async () => ({ saved: false, deck, picked: [] }),
     importDeck: async () => ({
       saved: false,
       renamed: undefined,
@@ -168,4 +169,24 @@ test("import_deck previews by default", async () => {
   });
   await client.callTool({ name: "import_deck", arguments: { deck_id: deck.id, text: "1 A" } });
   expect(dryRun).toBe(true);
+});
+
+test("create_deck previews by default and rejects unknown formats", async () => {
+  let dryRun: boolean | undefined;
+  const client = await connect({
+    createDeck: async (input) => {
+      dryRun = input.dryRun;
+      return { saved: false, deck, picked: [] };
+    },
+  });
+  await client.callTool({
+    name: "create_deck",
+    arguments: { name: "X", format: "Standard", text: "1 A" },
+  });
+  expect(dryRun).toBe(true);
+  const bad = await client.callTool({
+    name: "create_deck",
+    arguments: { name: "X", format: "Vintage", text: "1 A" },
+  });
+  expect(bad.isError).toBe(true);
 });

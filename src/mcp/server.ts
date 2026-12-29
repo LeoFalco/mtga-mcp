@@ -1,12 +1,15 @@
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { z } from "zod";
 import { ZONE_NAMES } from "../arena/deck-edit";
-import type {
-  DeckView,
-  ImportDeckInput,
-  ImportDeckResult,
-  UpdateDeckInput,
-  UpdateDeckResult,
+import {
+  type CreateDeckInput,
+  type CreateDeckResult,
+  DECK_FORMATS,
+  type DeckView,
+  type ImportDeckInput,
+  type ImportDeckResult,
+  type UpdateDeckInput,
+  type UpdateDeckResult,
 } from "../arena/deck-service";
 import type { DeckSummary } from "../arena/decks";
 
@@ -16,6 +19,7 @@ export interface ServerDeps {
   readonly updateDeck: (deckId: string, input: UpdateDeckInput) => Promise<UpdateDeckResult>;
   readonly exportDeck: (deckId: string) => Promise<{ text: string; unknownCards: number[] }>;
   readonly importDeck: (deckId: string, input: ImportDeckInput) => Promise<ImportDeckResult>;
+  readonly createDeck: (input: CreateDeckInput) => Promise<CreateDeckResult>;
 }
 
 const zone = z.enum(ZONE_NAMES as [ZoneName, ...ZoneName[]]);
@@ -142,6 +146,33 @@ export function createServer(deps: ServerDeps): McpServer {
         deps.importDeck(deck_id, {
           text,
           ...(name === undefined ? {} : { name }),
+          dryRun: dry_run,
+        }),
+      ),
+  );
+
+  server.registerTool(
+    "create_deck",
+    {
+      title: "Create deck",
+      description:
+        "Creates a new deck from a deck list in MTG Arena's text format or as a copy of another deck. Refuses a name another deck already has. Lines whose set and number do not pin one printing use the newest, and the result lists those choices; a line that cannot be read or names an unknown card stops it. Previews unless dry_run is false. Fails while the game is open.",
+      inputSchema: {
+        name: z.string().min(1).describe("Name of the new deck"),
+        format: z.enum(DECK_FORMATS).describe("Format the deck is filed under in the game"),
+        text: z.string().min(1).optional().describe("Deck list in MTG Arena's import format"),
+        copy_from: deckId.optional().describe("Id of a deck to copy; give this or text"),
+        dry_run: z.boolean().default(true).describe("Preview only; false creates the deck"),
+      },
+      annotations: { readOnlyHint: false, destructiveHint: false, openWorldHint: true },
+    },
+    ({ name, format, text, copy_from, dry_run }) =>
+      run(() =>
+        deps.createDeck({
+          name,
+          format,
+          ...(text === undefined ? {} : { text }),
+          ...(copy_from === undefined ? {} : { copyFrom: copy_from }),
           dryRun: dry_run,
         }),
       ),
