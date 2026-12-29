@@ -1,14 +1,23 @@
 import { expect, test } from "bun:test";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
-import { createServer } from "../../src/mcp/server";
+import type { UpdateDeckInput } from "../../src/arena/deck-service";
+import { createServer, type ServerDeps } from "../../src/mcp/server";
 
-async function connect(
-  listDecks: () =>
-    | Promise<never[]>
-    | Promise<{ id: string; name: string; format: string | undefined; description: string }[]>,
-) {
-  const server = createServer({ listDecks });
+const deck = {
+  id: "e780ec2f-3683-4140-b906-0d06bff538e2",
+  name: "A",
+  format: "Standard",
+  zones: { main: [], sideboard: [], command: [], companion: [] },
+};
+
+async function connect(overrides: Partial<ServerDeps> = {}) {
+  const server = createServer({
+    listDecks: async () => [],
+    getDeck: async () => deck,
+    updateDeck: async () => ({ saved: false, renamed: undefined, changes: [], deck }),
+    ...overrides,
+  });
   const client = new Client({ name: "test", version: "0" });
   const [clientSide, serverSide] = InMemoryTransport.createLinkedPair();
   await Promise.all([server.connect(serverSide), client.connect(clientSide)]);
@@ -16,19 +25,104 @@ async function connect(
 }
 
 test("list_decks returns the decks as JSON", async () => {
-  const client = await connect(async () => [
-    { id: "1", name: "A", format: "Standard", description: "" },
-  ]);
+  const client = await connect({
+    listDecks: async () => [{ id: "1", name: "A", format: "Standard", description: "" }],
+  });
   const result = await client.callTool({ name: "list_decks", arguments: {} });
   expect(result.isError).toBeFalsy();
   expect(result.content).toEqual([{ type: "text", text: expect.stringContaining('"name": "A"') }]);
 });
 
 test("list_decks reports failures as tool errors", async () => {
-  const client = await connect(async () => {
-    throw new Error("Close MTG Arena");
+  const client = await connect({
+    listDecks: async () => {
+      throw new Error("Close MTG Arena");
+    },
   });
   const result = await client.callTool({ name: "list_decks", arguments: {} });
   expect(result.isError).toBe(true);
   expect(result.content).toEqual([{ type: "text", text: "Close MTG Arena" }]);
+});
+
+test("get_deck passes the deck id", async () => {
+  let asked = "";
+  const client = await connect({
+    getDeck: async (id) => {
+      asked = id;
+      return deck;
+    },
+  });
+  const result = await client.callTool({ name: "get_deck", arguments: { deck_id: deck.id } });
+  expect(result.isError).toBeFalsy();
+  expect(asked).toBe(deck.id);
+});
+
+test("update_deck previews by default and maps the change fields", async () => {
+  let input: UpdateDeckInput | undefined;
+  const client = await connect({
+    updateDeck: async (_, received) => {
+      input = received;
+      return { saved: false, renamed: undefined, changes: [], deck };
+    },
+  });
+  await client.callTool({
+    name: "update_deck",
+    arguments: {
+      deck_id: deck.id,
+      changes: [
+        {
+          action: "add",
+          card: "Shock",
+          count: 2,
+          zone: "sideboard",
+          set: "M21",
+          collector_number: "159",
+        },
+      ],
+    },
+  });
+  expect(input).toEqual({
+    changes: [
+      {
+        action: "add",
+        card: "Shock",
+        count: 2,
+        zone: "sideboard",
+        set: "M21",
+        collectorNumber: "159",
+      },
+    ],
+    dryRun: true,
+  });
+});
+
+test("update_deck saves only with dry_run false", async () => {
+  let dryRun: boolean | undefined;
+  const client = await connect({
+    updateDeck: async (_, received) => {
+      dryRun = received.dryRun;
+      return { saved: true, renamed: undefined, changes: [], deck };
+    },
+  });
+  await client.callTool({
+    name: "update_deck",
+    arguments: { deck_id: deck.id, name: "B", dry_run: false },
+  });
+  expect(dryRun).toBe(false);
+});
+
+test("update_deck rejects bad input before calling the server", async () => {
+  let called = false;
+  const client = await connect({
+    updateDeck: async () => {
+      called = true;
+      return { saved: false, renamed: undefined, changes: [], deck };
+    },
+  });
+  const result = await client.callTool({
+    name: "update_deck",
+    arguments: { deck_id: "not-a-uuid", changes: [] },
+  });
+  expect(result.isError).toBe(true);
+  expect(called).toBe(false);
 });

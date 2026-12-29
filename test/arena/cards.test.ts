@@ -1,0 +1,55 @@
+import { Database } from "bun:sqlite";
+import { expect, test } from "bun:test";
+import { mkdir, mkdtemp } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { openCatalog, withCatalog } from "../../src/arena/cards";
+
+function fakeCardDb(db: Database): Database {
+  db.run(
+    "CREATE TABLE Cards(GrpId INT PRIMARY KEY, TitleId INT, ExpansionCode TEXT, CollectorNumber TEXT, IsToken INT)",
+  );
+  for (const lang of ["enUS", "ptBR"]) {
+    db.run(
+      `CREATE TABLE Localizations_${lang}(LocId INT, Formatted INT, Loc TEXT, PRIMARY KEY (LocId, Formatted))`,
+    );
+  }
+  const card = db.prepare("INSERT INTO Cards VALUES (?, ?, ?, ?, ?)");
+  card.run(10, 100, "M19", "152", 0);
+  card.run(11, 100, "DMU", "137", 0);
+  card.run(12, 101, "NEO", "141", 0);
+  card.run(13, 100, "TKN", "1", 1);
+  const en = db.prepare("INSERT INTO Localizations_enUS VALUES (?, ?, ?)");
+  en.run(100, 1, "Lightning Strike");
+  en.run(101, 1, "Éclair");
+  en.run(101, 2, "Eclair");
+  db.prepare("INSERT INTO Localizations_ptBR VALUES (?, ?, ?)").run(100, 1, "Golpe Relampejante");
+  return db;
+}
+
+test("names cards in the chosen language, with English as fallback", () => {
+  const db = fakeCardDb(new Database(":memory:"));
+  const pt = openCatalog(db, "ptBR");
+  expect(pt.nameOf(10)).toBe("Golpe Relampejante");
+  expect(pt.nameOf(12)).toBe("Éclair");
+  expect(pt.nameOf(999)).toBeUndefined();
+});
+
+test("finds every non-token printing by name, ignoring case and accents", () => {
+  const catalog = openCatalog(fakeCardDb(new Database(":memory:")), "enUS");
+  expect(catalog.printings("lightning strike").map((p) => p.grpId)).toEqual([11, 10]);
+  expect(catalog.printings("Eclair")).toEqual([
+    { grpId: 12, name: "Éclair", set: "NEO", collectorNumber: "141" },
+  ]);
+  expect(catalog.printings("Nope")).toEqual([]);
+});
+
+test("withCatalog reads the installation's card database and knows nothing without one", async () => {
+  const dir = await mkdtemp(join(tmpdir(), "mtga-cards-"));
+  const raw = join(dir, "MTGA_Data", "Downloads", "Raw");
+  await mkdir(raw, { recursive: true });
+  const db = fakeCardDb(new Database(join(raw, "Raw_CardDatabase_abc.mtga"), { create: true }));
+  db.close();
+  expect(await withCatalog([dir], "enUS", async (c) => c.nameOf(10))).toBe("Lightning Strike");
+  expect(await withCatalog(["/missing"], "enUS", async (c) => c.nameOf(10))).toBeUndefined();
+});

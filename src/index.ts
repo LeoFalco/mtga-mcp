@@ -1,14 +1,35 @@
 #!/usr/bin/env bun
 import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js";
+import { withCatalog } from "./arena/cards";
+import { type DeckContext, updateDeck, viewDeck } from "./arena/deck-service";
 import { listDecks } from "./arena/decks";
 import { withSession } from "./arena/index";
-import { installDirsFromEnv, languageFromEnv, localizeFromInstall } from "./arena/localization";
+import {
+  installDirsFromEnv,
+  languageFromEnv,
+  localizeFromInstall,
+  withTranslator,
+} from "./arena/localization";
 import { createServer } from "./mcp/server";
+
+/** Opens the local card and name databases, then a Front Door session, for one call. */
+function withDeckContext<T>(task: (context: DeckContext) => Promise<T>): Promise<T> {
+  // Checked before any network call so a bad setting fails fast.
+  const language = languageFromEnv();
+  const dirs = installDirsFromEnv();
+  return withCatalog(dirs, language, (catalog) =>
+    withTranslator(dirs, language, (translate) =>
+      withSession((client) => task({ client, catalog, translate })),
+    ),
+  );
+}
 
 const server = createServer({
   listDecks: async () => {
     const language = languageFromEnv();
     return localizeFromInstall(await withSession(listDecks), language, installDirsFromEnv());
   },
+  getDeck: (deckId) => withDeckContext((context) => viewDeck(context, deckId)),
+  updateDeck: (deckId, input) => withDeckContext((context) => updateDeck(context, deckId, input)),
 });
 await server.connect(new StdioServerTransport());

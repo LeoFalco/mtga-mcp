@@ -1,0 +1,92 @@
+import { Database } from "bun:sqlite";
+import { findRawFile, type Language } from "./localization";
+
+const CARD_FILE = /^Raw_CardDatabase_.*\.mtga$/;
+
+export interface CardPrinting {
+  readonly grpId: number;
+  readonly name: string;
+  readonly set: string;
+  readonly collectorNumber: string;
+}
+
+/** Card names from the client's card database (SQLite), in one language with English fallback. */
+export interface CardCatalog {
+  nameOf(grpId: number): string | undefined;
+  /** Every non-token printing whose name matches, ignoring case and accents. */
+  printings(name: string): CardPrinting[];
+}
+
+export const emptyCatalog: CardCatalog = { nameOf: () => undefined, printings: () => [] };
+
+/** Loc rows: 1 is the display name, 0 a formatted variant, 2 the name without accents. */
+const NAME_ORDER = "CASE l.Formatted WHEN 1 THEN 0 WHEN 0 THEN 1 ELSE 2 END";
+
+export function openCatalog(db: Database, language: Language): CardCatalog {
+  const languages = language === "enUS" ? ["enUS"] : [language, "enUS"];
+  // Every language is one of LANGUAGES, so it is safe in a table name.
+  const nameQueries = languages.map((lang) =>
+    db.query<{ name: string }, [number]>(
+      `SELECT l.Loc AS name FROM Cards c JOIN Localizations_${lang} l ON l.LocId = c.TitleId
+       WHERE c.GrpId = ? ORDER BY ${NAME_ORDER} LIMIT 1`,
+    ),
+  );
+  const printingQueries = languages.map((lang) =>
+    db.query<CardPrinting, [string]>(
+      `SELECT c.GrpId AS grpId,
+              (SELECT l2.Loc FROM Localizations_${lang} l2 WHERE l2.LocId = c.TitleId
+               ORDER BY CASE l2.Formatted WHEN 1 THEN 0 WHEN 0 THEN 1 ELSE 2 END LIMIT 1) AS name,
+              COALESCE(c.ExpansionCode, '') AS "set",
+              COALESCE(c.CollectorNumber, '') AS collectorNumber
+       FROM Cards c
+       WHERE c.IsToken = 0 AND c.TitleId IN
+         (SELECT l.LocId FROM Localizations_${lang} l WHERE l.Loc = ? COLLATE NOCASE)
+       ORDER BY c.GrpId DESC`,
+    ),
+  );
+  return {
+    nameOf: (grpId) => {
+      for (const query of nameQueries) {
+        const name = query.get(grpId)?.name;
+        if (name) return name;
+      }
+      return undefined;
+    },
+    printings: (name) => {
+      for (const query of printingQueries) {
+        const rows = query.all(name.trim());
+        if (rows.length > 0) return rows;
+      }
+      return [];
+    },
+  };
+}
+
+/**
+ * Runs `task` with the installation's card database, opened read-only for this call only so
+ * game updates can replace it. Without a usable database the catalog knows no cards.
+ */
+export async function withCatalog<T>(
+  installDirs: readonly string[],
+  language: Language,
+  task: (catalog: CardCatalog) => Promise<T>,
+): Promise<T> {
+  const path = await findRawFile(installDirs, CARD_FILE);
+  let db: Database | undefined;
+  let catalog = emptyCatalog;
+  if (path) {
+    try {
+      db = new Database(path, { readonly: true });
+      catalog = openCatalog(db, language);
+    } catch {
+      db?.close();
+      db = undefined;
+      catalog = emptyCatalog;
+    }
+  }
+  try {
+    return await task(catalog);
+  } finally {
+    db?.close();
+  }
+}
