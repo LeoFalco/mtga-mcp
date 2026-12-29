@@ -13,8 +13,9 @@ export interface Requester {
 
 export async function listDecks(client: Requester): Promise<DeckSummary[]> {
   const response = await client.request(CmdType.DECK_GET_DECK_SUMMARIES_V3, {});
-  const summaries = (response as { Summaries?: unknown } | undefined)?.Summaries;
-  // An unknown shape is a protocol change, not an account without decks.
+  // An empty reply means no decks; any other unknown shape is a protocol change.
+  if (response === undefined) return [];
+  const summaries = (response as { Summaries?: unknown }).Summaries;
   if (!Array.isArray(summaries)) throw new Error("Unexpected deck list response from the server");
   return summaries.map(toDeckSummary);
 }

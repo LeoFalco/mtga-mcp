@@ -116,9 +116,8 @@ export class FrontDoorClient {
       // Fail the request at once when the reply names it; otherwise the reply matches nothing.
       const transId = error instanceof ResponseDecodeError ? error.transId : undefined;
       const pending = transId === undefined ? undefined : this.take(transId);
-      pending?.reject(
-        new FrontDoorError(`Could not decode the reply: ${(error as Error).message}`),
-      );
+      // The parser message can quote the payload, which may hold a session ticket.
+      pending?.reject(new FrontDoorError("Could not decode the reply"));
       return;
     }
     const pending = this.take(response.transId);

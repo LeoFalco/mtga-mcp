@@ -62,6 +62,19 @@ describe("decodeResponse", () => {
     expect(decodeResponse(bytes)).toEqual({ kind: "result", transId: "x", payload: [1, 2] });
   });
 
+  test("skips a length prefix that itself starts with the gzip magic", () => {
+    const gzip = Bun.gzipSync(json([1, 2]));
+    const value = new Uint8Array(4 + gzip.length);
+    value.set([0x1f, 0x8b, 0, 0]);
+    value.set(gzip, 4);
+    const bytes = encode({
+      rawTransId: "x",
+      compressed: true,
+      payload: { case: "jsonPayload", value },
+    });
+    expect(decodeResponse(bytes)).toEqual({ kind: "result", transId: "x", payload: [1, 2] });
+  });
+
   test("reports server errors", () => {
     const bytes = encode({ rawTransId: "x", error: { code: 7, message: "nope" } });
     expect(decodeResponse(bytes)).toEqual({
