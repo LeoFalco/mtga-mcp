@@ -1,5 +1,6 @@
 import { describe, expect, test } from "bun:test";
-import { CmdType } from "../../src/gen/envelope_pb";
+import { create, toBinary } from "@bufbuild/protobuf";
+import { CmdType, ResponseSchema } from "../../src/gen/envelope_pb";
 import { FrontDoorClient, FrontDoorError } from "../../src/protocol/connection";
 import { encodeFrame, MessageType, SerializationFormat } from "../../src/protocol/frame";
 import { FakeServer } from "../support/fake-server";
@@ -71,6 +72,23 @@ describe("FrontDoorClient", () => {
     if (!sent) throw new Error("nothing was sent");
     server.respond(sent.transId, { ok: true });
     expect(await pending).toEqual({ ok: true });
+  });
+
+  test("rejects at once a reply for its request that cannot be decoded", async () => {
+    const server = new FakeServer();
+    const client = await FrontDoorClient.connect(server.factory);
+    const pending = client.request(CmdType.AUTHENTICATE, {});
+    const sent = server.received[0];
+    if (!sent) throw new Error("nothing was sent");
+    const reply = create(ResponseSchema, {
+      rawTransId: sent.transId,
+      compressed: true,
+      payload: { case: "jsonPayload", value: new Uint8Array([1, 2, 3]) },
+    });
+    server.send(
+      encodeFrame(MessageType.Msg, SerializationFormat.Protobuf, toBinary(ResponseSchema, reply)),
+    );
+    await expect(pending).rejects.toThrow("Could not decode the reply");
   });
 
   test("fails fast when the server closes before the client is ready", async () => {

@@ -15,6 +15,18 @@ export type DecodedResponse =
       readonly message: string;
     };
 
+/** A reply that could not be decoded; `transId` is set when the envelope itself was readable. */
+export class ResponseDecodeError extends Error {
+  override readonly name = "ResponseDecodeError";
+
+  constructor(
+    message: string,
+    readonly transId: string | undefined,
+  ) {
+    super(message);
+  }
+}
+
 const encoder = new TextEncoder();
 const decoder = new TextDecoder();
 
@@ -41,7 +53,12 @@ function inflate(bytes: Uint8Array): Uint8Array {
 }
 
 export function decodeResponse(bytes: Uint8Array): DecodedResponse {
-  const response = fromBinary(ResponseSchema, bytes);
+  let response: ReturnType<typeof fromBinary<typeof ResponseSchema>>;
+  try {
+    response = fromBinary(ResponseSchema, bytes);
+  } catch (error) {
+    throw new ResponseDecodeError(messageOf(error), undefined);
+  }
   const transId = response.rawTransId.toLowerCase();
   if (response.error) {
     return {
@@ -54,7 +71,15 @@ export function decodeResponse(bytes: Uint8Array): DecodedResponse {
   if (response.payload.case !== "jsonPayload") {
     return { kind: "result", transId, payload: undefined };
   }
-  const raw = response.compressed ? inflate(response.payload.value) : response.payload.value;
-  const text = decoder.decode(raw);
-  return { kind: "result", transId, payload: text.length === 0 ? undefined : JSON.parse(text) };
+  try {
+    const raw = response.compressed ? inflate(response.payload.value) : response.payload.value;
+    const text = decoder.decode(raw);
+    return { kind: "result", transId, payload: text.length === 0 ? undefined : JSON.parse(text) };
+  } catch (error) {
+    throw new ResponseDecodeError(messageOf(error), transId);
+  }
+}
+
+function messageOf(error: unknown): string {
+  return error instanceof Error ? error.message : String(error);
 }

@@ -30,6 +30,15 @@ test("listDecks maps the deck summaries", async () => {
   expect(calls).toEqual([CmdType.DECK_GET_DECK_SUMMARIES_V3]);
 });
 
-test("listDecks tolerates an empty response", async () => {
-  expect(await listDecks({ request: async () => undefined })).toEqual([]);
+test("listDecks returns an empty list when the account has no decks", async () => {
+  expect(await listDecks({ request: async () => ({ Summaries: [] }) })).toEqual([]);
+});
+
+test("listDecks fails on an unexpected response", async () => {
+  await expect(listDecks({ request: async () => undefined })).rejects.toThrow(
+    "Unexpected deck list response",
+  );
+  await expect(listDecks({ request: async () => ({ summaries: [] }) })).rejects.toThrow(
+    "Unexpected deck list response",
+  );
 });
