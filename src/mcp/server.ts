@@ -1,13 +1,21 @@
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { z } from "zod";
 import { ZONE_NAMES } from "../arena/deck-edit";
-import type { DeckView, UpdateDeckInput, UpdateDeckResult } from "../arena/deck-service";
+import type {
+  DeckView,
+  ImportDeckInput,
+  ImportDeckResult,
+  UpdateDeckInput,
+  UpdateDeckResult,
+} from "../arena/deck-service";
 import type { DeckSummary } from "../arena/decks";
 
 export interface ServerDeps {
   readonly listDecks: () => Promise<DeckSummary[]>;
   readonly getDeck: (deckId: string) => Promise<DeckView>;
   readonly updateDeck: (deckId: string, input: UpdateDeckInput) => Promise<UpdateDeckResult>;
+  readonly exportDeck: (deckId: string) => Promise<{ text: string; unknownCards: number[] }>;
+  readonly importDeck: (deckId: string, input: ImportDeckInput) => Promise<ImportDeckResult>;
 }
 
 const zone = z.enum(ZONE_NAMES as [ZoneName, ...ZoneName[]]);
@@ -86,6 +94,53 @@ export function createServer(deps: ServerDeps): McpServer {
             ...(item.set ? { set: item.set } : {}),
             ...(item.collector_number ? { collectorNumber: item.collector_number } : {}),
           })),
+          ...(name === undefined ? {} : { name }),
+          dryRun: dry_run,
+        }),
+      ),
+  );
+
+  server.registerTool(
+    "export_deck",
+    {
+      title: "Export deck",
+      description:
+        "Writes a deck as text in MTG Arena's export format (About, Commander, Companion, Deck, Sideboard sections; lines like '4 Lightning Strike (M19) 152'). Fails while the game is open.",
+      inputSchema: { deck_id: deckId },
+      annotations: { readOnlyHint: true, openWorldHint: true },
+    },
+    async ({ deck_id }) => {
+      try {
+        const { text, unknownCards } = await deps.exportDeck(deck_id);
+        const warning = unknownCards.length
+          ? `\nLeft out cards the local card database does not know (grpId): ${unknownCards.join(", ")}`
+          : "";
+        return { content: [{ type: "text" as const, text: text + warning }] };
+      } catch (error) {
+        const message = error instanceof Error ? error.message : String(error);
+        return { isError: true, content: [{ type: "text" as const, text: message }] };
+      }
+    },
+  );
+
+  server.registerTool(
+    "import_deck",
+    {
+      title: "Import deck",
+      description:
+        "Replaces all cards of an existing deck with a deck list in MTG Arena's text format; zones the text leaves out become empty. Lines without set and number use the printing already in the deck, else the newest, and the result lists those choices. Any line that cannot be read or matched stops the import. Previews unless dry_run is false; saving overwrites the deck. Fails while the game is open.",
+      inputSchema: {
+        deck_id: deckId,
+        text: z.string().min(1).describe("Deck list in MTG Arena's import format"),
+        name: z.string().optional().describe("New deck name"),
+        dry_run: z.boolean().default(true).describe("Preview only; false saves the deck"),
+      },
+      annotations: { readOnlyHint: false, destructiveHint: true, openWorldHint: true },
+    },
+    ({ deck_id, text, name, dry_run }) =>
+      run(() =>
+        deps.importDeck(deck_id, {
+          text,
           ...(name === undefined ? {} : { name }),
           dryRun: dry_run,
         }),

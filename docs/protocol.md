@@ -83,6 +83,16 @@ Card names live in the client's card database,
 the display name and 2 the same name without accents. A name usually has several printings
 (`ExpansionCode`, `CollectorNumber`), each with its own `grpId`.
 
+### Deck lists as text
+
+The game's importer (`DeckImportParser`) reads one card per line, `<count> <name>`
+optionally followed by `(<set>) <collector number>`. A line that matches a section header
+switches section; headers are the localized labels of `MainNav/DeckBuilder/Deck_Label`,
+`Sideboard_Label`, `Commander`, `Companion` and `MainNav/DeckImporter/Metadata` (in English:
+Deck, Sideboard, Commander, Companion, About). Without headers, each block after a blank line
+goes to the next of main deck, sideboard and command zone. The About section holds
+`Name <deck name>`.
+
 ## 7. Localized names
 
 Precon and other server-made decks carry a localization key instead of a name, as
