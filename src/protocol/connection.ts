@@ -102,7 +102,9 @@ export class FrontDoorClient {
       if (frame.type === MessageType.Ping) {
         const format = frame.format ?? SerializationFormat.Json;
         this.transport.write(encodeFrame(MessageType.Pong, format, frame.body));
-      } else if (frame.type === MessageType.Msg && frame.format !== SerializationFormat.Json) {
+      } else if (frame.type === MessageType.Msg) {
+        // Like the game (FrontDoorConnectionAWS.HandleTcpEvent), read every message as a protobuf
+        // Response whatever the format bits say; the reply's own payload says JSON or protobuf.
         this.handleMessage(frame.body);
       }
     }

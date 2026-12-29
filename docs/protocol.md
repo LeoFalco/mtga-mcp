@@ -33,7 +33,9 @@ TLS over TCP. Every message has a 6 byte little-endian header:
 | 1     | Low nibble: type (1 message, 2 ping, 3 pong). High nibble: format (1 JSON, 2 protobuf) |
 | 4     | Body length                                                                            |
 
-The server pings; the client answers with a pong that repeats the 4 byte body.
+The server pings; the client answers with a pong that repeats the 4 byte body. The game
+reads every message body as a protobuf `Response` whatever its format bits say
+(`FrontDoorConnectionAWS.OnMsgReceived` drops them), so this server does the same.
 
 ## 4. Envelopes
 
