@@ -18,12 +18,45 @@ service: use it on your own account at your own risk.
 | `create_deck` | Creates a deck from a list in that format or as a copy of another deck. Previews unless `dry_run` is false. |
 | `check_deck`  | Lists the cards of a deck you do not own enough copies of and the wildcards needed.                         |
 
-`update_deck` and `import_deck` overwrite the deck on your account when they save. It does not check format
-legality or whether you own the cards; the game shows such a deck as invalid. Creating and
-deleting decks are not supported yet.
+Every tool that writes previews by default; pass `dry_run: false` to save. `update_deck` and
+`import_deck` overwrite the deck on your account when they save. Format legality is not
+checked yet; the game shows such a deck as invalid. Deleting decks is not supported.
 
 The server never takes over a session: while MTG Arena is open on the same
 account, tools fail with a message asking you to close the game.
+
+## Examples
+
+Ask your agent in plain words; these are the tool calls it makes.
+
+| Ask                                             | Tool call                                                                                                                           |
+| ----------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------- |
+| "Which decks do I have?"                        | `list_decks {}`                                                                                                                     |
+| "What is in my Mono Black deck?"                | `get_deck {deck_id}`                                                                                                                |
+| "Swap two Murder for two Infernal Grasp."       | `update_deck {deck_id, changes: [{action: "remove", card: "Murder", count: 2}, {action: "add", card: "Infernal Grasp", count: 2}]}` |
+| "Copy this deck as text."                       | `export_deck {deck_id}`                                                                                                             |
+| "Load this list from a website into that deck." | `import_deck {deck_id, text}`                                                                                                       |
+| "Make a new Historic deck from this list."      | `create_deck {name, format: "Historic", text}`                                                                                      |
+| "What am I missing to build it?"                | `check_deck {deck_id}`                                                                                                              |
+
+The agent shows the preview first; once you agree it calls the same tool with `dry_run: false`.
+A deck list looks like the game's export:
+
+```text
+About
+Name Mono Black
+
+Deck
+4 Infernal Grasp (MID) 107
+2 A-Hagra Constrictor (ZNR) 105
+22 Swamp (M20) 269
+
+Sideboard
+2 Duress (ONE) 92
+```
+
+Set and number are optional. Without them the tool keeps the printing already in the deck, or
+uses the newest, and lists each choice it made.
 
 ## Setup
 
