@@ -36,8 +36,14 @@ export const emptyCatalog: CardCatalog = {
   printings: () => [],
 };
 
-/** Loc rows: 1 is the display name, 0 a formatted variant, 2 the name without accents. */
-const NAME_ORDER = "CASE l.Formatted WHEN 1 THEN 0 WHEN 0 THEN 1 ELSE 2 END";
+/**
+ * Loc rows: 1 is the display name, 0 a plain variant, 2 the name without accents. The display
+ * name can hold rich text tags (an Alchemy sprite, italics), so a name without tags comes
+ * first: "A-Hagra Constrictor" rather than the sprite tag, as the game's export writes it.
+ */
+const nameOrder = (alias: string) =>
+  `(instr(${alias}.Loc, '<') > 0), CASE ${alias}.Formatted WHEN 1 THEN 0 WHEN 0 THEN 1 ELSE 2 END`;
+const NAME_ORDER = nameOrder("l");
 
 export function openCatalog(db: Database, language: Language): CardCatalog {
   const languages = language === "enUS" ? ["enUS"] : [language, "enUS"];
@@ -52,7 +58,7 @@ export function openCatalog(db: Database, language: Language): CardCatalog {
     db.query<CardPrinting, [string]>(
       `SELECT c.GrpId AS grpId,
               (SELECT l2.Loc FROM Localizations_${lang} l2 WHERE l2.LocId = c.TitleId
-               ORDER BY CASE l2.Formatted WHEN 1 THEN 0 WHEN 0 THEN 1 ELSE 2 END LIMIT 1) AS name,
+               ORDER BY ${nameOrder("l2")} LIMIT 1) AS name,
               COALESCE(c.ExpansionCode, '') AS "set",
               COALESCE(c.CollectorNumber, '') AS collectorNumber
        FROM Cards c
