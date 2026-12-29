@@ -17,11 +17,11 @@ service: use it on your own account at your own risk.
 | `import_deck` | Replaces a deck's cards with a list in that format. Previews unless `dry_run` is false.                     |
 | `create_deck` | Creates a deck from a list in that format or as a copy of another deck. Previews unless `dry_run` is false. |
 | `check_deck`  | Lists the cards you do not own enough copies of, the wildcards needed, and what breaks the format's rules.  |
+| `delete_deck` | Deletes a deck after you confirm it by name. Previews unless `dry_run` is false; cannot be undone.          |
 
 Every tool that writes previews by default; pass `dry_run: false` to save. `update_deck` and
 `import_deck` overwrite the deck on your account when they save. Saving does not check
-format legality; run `check_deck` for that. Deleting decks is not supported.
-
+format legality; run `check_deck` for that.
 The server never takes over a session: while MTG Arena is open on the same
 account, tools fail with a message asking you to close the game.
 

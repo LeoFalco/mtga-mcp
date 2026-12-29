@@ -146,3 +146,14 @@ function withLastUpdated(summary: Record<string, unknown>, now: Date): Record<st
   else attributes.push({ name: "LastUpdated", value });
   return { ...summary, Attributes: attributes };
 }
+
+/**
+ * Deletes a deck with `Deck_DeleteDeck` (403). The server answers with the string "Success";
+ * anything else is an error. This cannot be undone.
+ */
+export async function deleteDeck(client: Requester, deckId: string): Promise<void> {
+  const response = await client.request(CmdType.DECK_DELETE_DECK, { DeckId: deckId });
+  if (typeof response !== "string" || response.toLowerCase() !== "success") {
+    throw new Error("The server did not confirm the deletion");
+  }
+}

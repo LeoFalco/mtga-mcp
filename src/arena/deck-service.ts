@@ -19,6 +19,7 @@ import {
 } from "./deck-text";
 import {
   type DeckSummary,
+  deleteDeck,
   getDeck,
   listDecks,
   newDeckSummary,
@@ -437,6 +438,61 @@ function checkLegality(
     legal: problems.length === 0 && notes.length === 0,
     problems,
     notes,
+  };
+}
+
+export interface DeleteDeckInput {
+  /** The deck's name exactly as shown, typed by the user to confirm. Required to delete. */
+  readonly confirmName?: string;
+  /** Preview only; nothing is sent to the server. Defaults to true. */
+  readonly dryRun?: boolean;
+}
+
+export interface DeleteDeckResult {
+  readonly deleted: boolean;
+  readonly deck: DeckView;
+  readonly note?: string;
+}
+
+/**
+ * Deletes a deck, which cannot be undone. With dryRun (the default) it only shows the deck.
+ * Deleting needs confirmName to match the deck's name exactly (its stored or displayed form),
+ * so the user has to name the deck they mean. Afterwards it checks the deck is gone.
+ */
+export async function deleteDeckById(
+  context: DeckContext,
+  deckId: string,
+  input: DeleteDeckInput,
+): Promise<DeleteDeckResult> {
+  const deck = await getDeck(context.client, deckId);
+  const view = toView(deck, context);
+  if (input.dryRun ?? true) {
+    return {
+      deleted: false,
+      deck: view,
+      note: `Nothing was deleted. Deleting cannot be undone; to delete, ask the user to confirm and call again with dry_run false and confirm_name "${view.name}".`,
+    };
+  }
+  const stored = String(deck.summary["Name"] ?? "");
+  const typed = input.confirmName?.trim();
+  if (!typed || (typed !== view.name && typed !== stored)) {
+    throw new DeckEditError(
+      `Nothing was deleted: confirm_name must be the deck's name exactly, "${view.name}"`,
+    );
+  }
+  await deleteDeck(context.client, deckId);
+  const wanted = deckId.toLowerCase();
+  const still = (await listDecks(context.client).catch(() => undefined))?.some(
+    (item) => item.id.toLowerCase() === wanted,
+  );
+  return {
+    deleted: true,
+    deck: view,
+    ...(still === undefined
+      ? { note: "Deleted. Reading the deck list back failed, so this could not be confirmed." }
+      : still
+        ? { note: "The server confirmed the deletion, but the deck still shows in the list." }
+        : {}),
   };
 }
 
