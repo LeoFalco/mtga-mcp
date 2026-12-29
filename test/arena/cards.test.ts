@@ -86,4 +86,5 @@ test("plainName turns the Alchemy sprite into A- and drops other tags", () => {
   expect(plainName("<nobr>Type-2</nobr> Phaser")).toBe("Type-2 Phaser");
   expect(plainName("Shock")).toBe("Shock");
   expect(plainName("<<i>i>Odd")).toBe("iOdd");
+  expect(plainName("Broken <i")).toBe("Broken");
 });
