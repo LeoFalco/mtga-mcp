@@ -27,12 +27,13 @@ const catalog: CardCatalog = {
   legalTitles: (sets) => new Set(sets.length > 0 ? [100, 300] : []),
   details: (grpId) =>
     ({
-      10: { titleId: 100, rarity: 2 },
-      11: { titleId: 100, rarity: 2 },
-      20: { titleId: 200, rarity: 5 },
-      30: { titleId: 300, rarity: 1 },
-      40: { titleId: 400, rarity: 4 },
-      41: { titleId: 400, rarity: 3 },
+      10: { titleId: 100, rarity: 2, deckLimit: 0 },
+      11: { titleId: 100, rarity: 2, deckLimit: 0 },
+      20: { titleId: 200, rarity: 5, deckLimit: 0 },
+      30: { titleId: 300, rarity: 1, deckLimit: 0 },
+      40: { titleId: 400, rarity: 4, deckLimit: 0 },
+      41: { titleId: 400, rarity: 3, deckLimit: 0 },
+      50: { titleId: 100, rarity: 2, deckLimit: 250 },
     })[grpId],
   printings: (name) => printings.filter((p) => p.name.toLowerCase() === name.toLowerCase()),
 };
@@ -505,7 +506,84 @@ describe("checkDeck legality", () => {
       { cardId: 30, quantity: 56 },
     ]);
     const { legality } = await checkDeck(context, id, sources);
-    expect(legality).toEqual({ format: "Standard", checked: true, legal: true, problems: [] });
+    expect(legality).toEqual({
+      format: "Standard",
+      checked: true,
+      legal: true,
+      problems: [],
+      notes: [],
+    });
+  });
+
+  test("honors a card's own deck limit", async () => {
+    const { context } = fakeServer([
+      { cardId: 50, quantity: 12 },
+      { cardId: 30, quantity: 48 },
+    ]);
+    const { legality } = await checkDeck(context, id, sources);
+    expect(legality.problems).toEqual([]);
+  });
+
+  test("unknown cards and a failed set lookup keep the deck from passing", async () => {
+    const { context } = fakeServer([
+      { cardId: 10, quantity: 4 },
+      { cardId: 99, quantity: 1 },
+      { cardId: 30, quantity: 55 },
+    ]);
+    const blind: DeckContext = {
+      ...context,
+      catalog: { ...context.catalog, legalTitles: () => undefined },
+    };
+    const { legality } = await checkDeck(blind, id, sources);
+    expect(legality.legal).toBe(false);
+    expect(legality.problems).toEqual([]);
+    expect(legality.notes).toHaveLength(2);
+  });
+
+  test("commander rules and a companion-only sideboard", async () => {
+    const brawl = create(FormatConfigSchema, {
+      name: "Standard",
+      formatType: 3,
+      legalSets: ["M19"],
+      bannedAsCommanderTitleIds: [100],
+      sideboardBehavior: 1,
+    });
+    const made = fakeServer([]);
+    const request = made.context.client.request;
+    const context: DeckContext = {
+      ...made.context,
+      client: {
+        request: async (type, payload) =>
+          type === CmdType.DECK_GET_DECK
+            ? {
+                MainDeck: [],
+                Sideboard: [{ cardId: 20, quantity: 1 }],
+                CommandZone: [{ cardId: 10, quantity: 1 }],
+              }
+            : request(type, payload),
+      },
+    };
+    const { legality } = await checkDeck(context, id, { ...sources, formats: async () => [brawl] });
+    expect(legality.problems.map((p) => `${p.kind} ${p.grpId}`).sort()).toEqual([
+      "commander 10",
+      "not_in_format 20",
+      "sideboard 20",
+    ]);
+  });
+
+  test("a failed format read still returns the collection check", async () => {
+    const { context } = fakeServer([{ cardId: 10, quantity: 4 }]);
+    const result = await checkDeck(context, id, {
+      collection: async () => new Map([[10, 4]]),
+      formats: async () => {
+        throw new Error("boom");
+      },
+    });
+    expect(result.complete).toBe(true);
+    expect(result.legality).toMatchObject({
+      checked: false,
+      reason: "Could not read the formats: boom",
+    });
   });
 
   test("an unknown format is not checked", async () => {

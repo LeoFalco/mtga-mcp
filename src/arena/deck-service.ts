@@ -176,7 +176,13 @@ export interface DeckCheck {
 }
 
 export interface LegalityProblem {
-  readonly kind: "banned" | "not_in_format" | "too_many_copies" | "deck_size";
+  readonly kind:
+    | "banned"
+    | "not_in_format"
+    | "too_many_copies"
+    | "deck_size"
+    | "commander"
+    | "sideboard";
   readonly grpId?: number;
   readonly name?: string;
   readonly detail: string;
@@ -189,6 +195,8 @@ export interface Legality {
   readonly checked: boolean;
   readonly legal: boolean;
   readonly problems: LegalityProblem[];
+  /** Parts that could not be checked; legal stays false while there are any. */
+  readonly notes: string[];
   readonly reason?: string;
 }
 
@@ -219,7 +227,10 @@ export async function checkDeck(
 ): Promise<DeckCheck> {
   const deck = await getDeck(context.client, deckId);
   const collection = sources.collection;
-  const legality = checkLegality(context, deck, await sources.formats(context.client));
+  const formats = await sources
+    .formats(context.client)
+    .catch((error: unknown) => (error instanceof Error ? error : new Error(String(error))));
+  const legality = checkLegality(context, deck, formats);
   const ownedCards = await collection(context.client);
   const ownedByTitle = new Map<number, number>();
   let ownedUnknown = 0;
@@ -292,63 +303,114 @@ export async function checkDeck(
 /**
  * Checks a deck against its format the way the game's deck builder does: banned and suspended
  * cards, cards outside the format's sets (unless the format allows them by name), copies per
- * card and the size of each zone. Basic lands are always legal and unlimited.
+ * card, commander rules and the size of each zone. Basic lands are always legal and unlimited.
  */
-function checkLegality(context: DeckContext, deck: RawDeck, formats: FormatConfig[]): Legality {
+function checkLegality(
+  context: DeckContext,
+  deck: RawDeck,
+  formats: FormatConfig[] | Error,
+): Legality {
   const name = formatOf((deck.summary as { Attributes?: unknown }).Attributes);
-  const format = formats.find((item) => item.name === name);
   const skip = (reason: string): Legality => ({
     format: name,
     checked: false,
     legal: false,
     problems: [],
+    notes: [],
     reason,
   });
+  if (formats instanceof Error) return skip(`Could not read the formats: ${formats.message}`);
+  const format = formats.find((item) => item.name === name);
   if (!name) return skip("The deck has no format");
   if (!format) return skip(`The server has no format named "${name}"`);
   if (format.formatType !== CONSTRUCTED) return skip(`"${name}" is not a constructed format`);
+  const notes: string[] = [];
   const banned = new Set([...format.bannedTitleIds, ...format.suspendedTitleIds]);
   const legal = context.catalog.legalTitles(format.legalSets, {
     rebalanced: format.useRebalancedCards,
     pauper: /pauper/i.test(format.name),
     artisan: /artisan/i.test(format.name),
   });
-  for (const titleId of format.allowedTitleIds) legal.add(titleId);
+  if (!legal)
+    notes.push(
+      "The local card database could not list the format's legal cards; sets were not checked.",
+    );
+  for (const titleId of format.allowedTitleIds) legal?.add(titleId);
   const problems: LegalityProblem[] = [];
-  const copies = new Map<number, { grpId: number; zones: Record<ZoneName, number> }>();
+  const cards = new Map<
+    number,
+    { grpId: number; deckLimit: number; zones: Record<ZoneName, number> }
+  >();
+  const unknown: number[] = [];
   for (const zone of ZONE_NAMES) {
     for (const [grpId, count] of zoneCards(deck.body, zone)) {
       const details = context.catalog.details(grpId);
-      if (!details || details.rarity === 1) continue;
-      let entry = copies.get(details.titleId);
+      if (!details) {
+        if (!unknown.includes(grpId)) unknown.push(grpId);
+        continue;
+      }
+      if (details.rarity === 1) continue;
+      let entry = cards.get(details.titleId);
       if (!entry) {
-        entry = { grpId, zones: { main: 0, sideboard: 0, command: 0, companion: 0 } };
-        copies.set(details.titleId, entry);
+        entry = {
+          grpId,
+          deckLimit: details.deckLimit,
+          zones: { main: 0, sideboard: 0, command: 0, companion: 0 },
+        };
+        cards.set(details.titleId, entry);
       }
       entry.zones[zone] += count;
     }
   }
-  const cardName = (grpId: number) => context.catalog.nameOf(grpId);
-  for (const [titleId, { grpId, zones }] of copies) {
-    const label = cardName(grpId) ?? String(grpId);
+  if (unknown.length > 0) {
+    notes.push(
+      `The local card database does not know these cards, so they were not checked: ${unknown.join(", ")}`,
+    );
+  }
+  const label = (grpId: number) => context.catalog.nameOf(grpId) ?? String(grpId);
+  const companions = new Set<number>();
+  for (const [titleId, { zones }] of cards) if (zones.companion > 0) companions.add(titleId);
+  for (const [titleId, { grpId, deckLimit, zones }] of cards) {
+    const card = { grpId, name: label(grpId) };
     if (banned.has(titleId)) {
-      problems.push({ kind: "banned", grpId, name: label, detail: `banned in ${format.name}` });
-    } else if (legal.size > 0 && !legal.has(titleId)) {
-      problems.push({
-        kind: "not_in_format",
-        grpId,
-        name: label,
-        detail: `not legal in ${format.name}`,
-      });
+      problems.push({ kind: "banned", ...card, detail: `banned in ${format.name}` });
+    } else if (legal && !legal.has(titleId)) {
+      problems.push({ kind: "not_in_format", ...card, detail: `not legal in ${format.name}` });
     }
-    const limit = format.individualCardQuotas[titleId]?.max ?? maxCopies(format);
+    const limit =
+      deckLimit > 0 ? deckLimit : (format.individualCardQuotas[titleId]?.max ?? maxCopies(format));
     const count = zones.main + zones.command + Math.max(zones.sideboard, zones.companion);
     if (count > limit) {
       problems.push({
         kind: "too_many_copies",
-        grpId,
-        name: label,
+        ...card,
         detail: `${count} copies, ${format.name} allows ${limit}`,
+      });
+    }
+    if (zones.command > 0) {
+      if (format.bannedAsCommanderTitleIds.includes(titleId)) {
+        problems.push({
+          kind: "commander",
+          ...card,
+          detail: `banned as commander in ${format.name}`,
+        });
+      } else if (
+        format.allowedCommanderTitleIds.length > 0 &&
+        !format.allowedCommanderTitleIds.includes(titleId)
+      ) {
+        problems.push({
+          kind: "commander",
+          ...card,
+          detail: `not an allowed commander in ${format.name}`,
+        });
+      }
+    }
+    // FormatSideboardBehavior 1: the sideboard may only hold the companion.
+    if (format.sideboardBehavior === 1 && zones.sideboard > 0 && !companions.has(titleId)) {
+      problems.push({
+        kind: "sideboard",
+        ...card,
+        detail: `${format.name} allows only the companion in the sideboard`,
       });
     }
   }
@@ -369,7 +431,13 @@ function checkLegality(context: DeckContext, deck: RawDeck, formats: FormatConfi
       });
     }
   }
-  return { format: name, checked: true, legal: problems.length === 0, problems };
+  return {
+    format: name,
+    checked: true,
+    legal: problems.length === 0 && notes.length === 0,
+    problems,
+    notes,
+  };
 }
 
 /** Formats the game files a new deck under, as the deck manager's filters list them. */
