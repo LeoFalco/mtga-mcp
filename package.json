@@ -17,13 +17,16 @@
     "lint:fix": "biome check --write .",
     "typecheck": "tsc --noEmit",
     "test": "bun test",
-    "check": "bun run lint && bun run typecheck && bun test"
+    "check": "bun run lint && bun run typecheck && bun test",
+    "preflight": "bun run gen && git diff --exit-code src/gen && bun run check",
+    "prepare": "husky"
   },
   "devDependencies": {
     "@biomejs/biome": "2.6.12",
     "@bufbuild/buf": "1.76.0",
     "@bufbuild/protoc-gen-es": "2.17.0",
     "@types/bun": "1.5.0",
+    "husky": "9.1.7",
     "typescript": "7.1.2"
   },
   "dependencies": {

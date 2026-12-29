@@ -1,0 +1,2 @@
+# Full local gate, the same steps CI runs.
+bun run preflight

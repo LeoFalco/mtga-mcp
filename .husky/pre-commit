@@ -1,0 +1,2 @@
+# Fast gate: lint and format only the staged files.
+bunx biome check --staged --no-errors-on-unmatched
