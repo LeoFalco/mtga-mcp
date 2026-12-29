@@ -54,48 +54,82 @@ export async function findLocalizationDb(
       continue;
     }
     const files = await Promise.all(
-      names
-        .filter((name) => LOC_FILE.test(name))
-        .map(async (name) => ({
-          path: join(raw, name),
-          mtime: (await stat(join(raw, name))).mtimeMs,
-        })),
+      names.filter((name) => LOC_FILE.test(name)).map((name) => withMtime(join(raw, name))),
     );
-    files.sort((a, b) => b.mtime - a.mtime);
-    if (files[0]) return files[0].path;
+    const newest = files.filter((file) => file !== undefined).sort((a, b) => b.mtime - a.mtime)[0];
+    if (newest) return newest.path;
   }
   return undefined;
 }
 
-/** Opens the database read-only and looks keys up in one language column. */
-export function openTranslator(dbPath: string, language: Language): Translate {
-  const db = new Database(dbPath, { readonly: true });
-  // `language` is one of LANGUAGES, so it is safe as a column name.
-  const query = db.query<{ text: string | null }, [string]>(
-    `SELECT "${language}" AS text FROM Loc WHERE Key = ?`,
-  );
-  return (key) => query.get(key)?.text ?? undefined;
+/** A file removed or locked between readdir and stat (during an update) is skipped. */
+async function withMtime(path: string): Promise<{ path: string; mtime: number } | undefined> {
+  try {
+    return { path, mtime: (await stat(path)).mtimeMs };
+  } catch {
+    return undefined;
+  }
 }
 
 type Env = Record<string, string | undefined>;
 
-/**
- * Builds the translator from MTGA_LANGUAGE (default enUS) and MTGA_INSTALL_DIR (default: the
- * usual folders). Without a localization database, keys are left as they are.
- */
-export async function loadTranslator(env: Env = Bun.env): Promise<Translate> {
+/** MTGA_LANGUAGE, default enUS. Checked before any network call so a typo fails fast. */
+export function languageFromEnv(env: Env = Bun.env): Language {
   const language = env["MTGA_LANGUAGE"] ?? "enUS";
   if (!isLanguage(language)) {
     throw new ConfigError(`MTGA_LANGUAGE must be one of: ${LANGUAGES.join(", ")}`);
   }
-  const dirs = env["MTGA_INSTALL_DIR"] ? [env["MTGA_INSTALL_DIR"]] : DEFAULT_INSTALL_DIRS;
-  const path = await findLocalizationDb(dirs);
-  if (!path) return noTranslation;
+  return language;
+}
+
+/** MTGA_INSTALL_DIR, or the usual installation folders. */
+export function installDirsFromEnv(env: Env = Bun.env): readonly string[] {
+  return env["MTGA_INSTALL_DIR"] ? [env["MTGA_INSTALL_DIR"]] : DEFAULT_INSTALL_DIRS;
+}
+
+/**
+ * Translates deck names with the newest localization database of the installation. The file
+ * is opened read-only for this call only, so game updates can replace it. Any failure to read
+ * it leaves the text as it is.
+ */
+export async function localizeFromInstall(
+  decks: readonly DeckSummary[],
+  language: Language,
+  installDirs: readonly string[],
+): Promise<DeckSummary[]> {
+  const path = await findLocalizationDb(installDirs);
+  if (!path) return [...decks];
+  let db: Database;
   try {
-    return openTranslator(path, language);
+    db = new Database(path, { readonly: true });
+  } catch {
+    return [...decks];
+  }
+  try {
+    return localizeDecks(decks, translator(db, language));
+  } finally {
+    db.close();
+  }
+}
+
+/** Looks keys up in one language column; a failed lookup counts as an unknown key. */
+export function translator(db: Database, language: Language): Translate {
+  let query: ReturnType<typeof db.query<{ text: string | null }, [string]>>;
+  try {
+    // `language` is one of LANGUAGES, so it is safe as a column name.
+    query = db.query<{ text: string | null }, [string]>(
+      `SELECT "${language}" AS text FROM Loc WHERE Key = ?`,
+    );
   } catch {
     return noTranslation;
   }
+  return (key) => {
+    try {
+      return query.get(key)?.text ?? undefined;
+    } catch {
+      return undefined;
+    }
+  };
 }
 
 function isLanguage(value: string): value is Language {
