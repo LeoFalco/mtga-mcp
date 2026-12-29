@@ -3,10 +3,17 @@ import { fileTokenStore } from "../auth/token-store";
 import { loadConfig } from "../config";
 import { FrontDoorClient, tlsTransport } from "../protocol/connection";
 import { ringDoorbell } from "./doorbell";
+import { serialize } from "./serialize";
 import { openSession } from "./session";
 
-/** Runs one task inside a fresh session and always closes it afterwards. */
-export async function withSession<T>(task: (client: FrontDoorClient) => Promise<T>): Promise<T> {
+const oneAtATime = serialize();
+
+/** Runs one task inside a fresh session, one session at a time, and always closes it. */
+export function withSession<T>(task: (client: FrontDoorClient) => Promise<T>): Promise<T> {
+  return oneAtATime(() => runSession(task));
+}
+
+async function runSession<T>(task: (client: FrontDoorClient) => Promise<T>): Promise<T> {
   const config = await loadConfig();
   const auth = new WizardsAuth({
     clientId: config.clientId,

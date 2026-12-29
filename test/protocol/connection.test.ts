@@ -28,15 +28,15 @@ describe("FrontDoorClient", () => {
     });
   });
 
-  test("answers pings with a pong carrying the same ticks", async () => {
+  test("answers pings with a pong carrying the same ticks and format", async () => {
     const server = new FakeServer();
     await FrontDoorClient.connect(server.factory);
-    server.send(
-      encodeFrame(MessageType.Ping, SerializationFormat.Json, new Uint8Array([1, 2, 3, 4])),
-    );
+    const ticks = new Uint8Array([1, 2, 3, 4]);
+    server.send(encodeFrame(MessageType.Ping, SerializationFormat.Protobuf, ticks));
     expect(server.frames[0]).toMatchObject({
       type: MessageType.Pong,
-      body: new Uint8Array([1, 2, 3, 4]),
+      format: SerializationFormat.Protobuf,
+      body: ticks,
     });
   });
 
@@ -55,11 +55,50 @@ describe("FrontDoorClient", () => {
     await expect(client.request(CmdType.AUTHENTICATE, {})).rejects.toBeInstanceOf(FrontDoorError);
   });
 
-  test("ignores push notifications that match no request", async () => {
+  test("ignores push notifications and undecodable replies", async () => {
     const server = new FakeServer();
     const client = await FrontDoorClient.connect(server.factory);
+    let settled = false;
+    const pending = client.request(CmdType.AUTHENTICATE, {}).finally(() => {
+      settled = true;
+    });
     server.respond("unknown", { push: true });
-    client.close();
-    expect(server.closed).toBe(true);
+    server.send(encodeFrame(MessageType.Msg, SerializationFormat.Protobuf, new Uint8Array([0xff])));
+    server.send(encodeFrame(MessageType.Msg, SerializationFormat.Json, new Uint8Array([0x7b])));
+    await Bun.sleep(0);
+    expect(settled).toBe(false);
+    const sent = server.received[0];
+    if (!sent) throw new Error("nothing was sent");
+    server.respond(sent.transId, { ok: true });
+    expect(await pending).toEqual({ ok: true });
+  });
+
+  test("fails fast when the server closes before the client is ready", async () => {
+    const client = await FrontDoorClient.connect(async (handlers) => {
+      handlers.onClose();
+      return { write: () => {}, close: () => {} };
+    });
+    await expect(client.request(CmdType.AUTHENTICATE, {})).rejects.toThrow("Connection is closed");
+  });
+
+  test("times out a connection that never opens and closes it if it opens late", async () => {
+    let lateClose = false;
+    let open: (t: { write(): void; close(): void }) => void = () => {};
+    const connecting = FrontDoorClient.connect(
+      () =>
+        new Promise((resolve) => {
+          open = resolve;
+        }),
+      { connectTimeoutMs: 5 },
+    );
+    await expect(connecting).rejects.toThrow("Connection timed out");
+    open({
+      write: () => {},
+      close: () => {
+        lateClose = true;
+      },
+    });
+    await Bun.sleep(0);
+    expect(lateClose).toBe(true);
   });
 });

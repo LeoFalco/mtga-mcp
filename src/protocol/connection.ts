@@ -34,6 +34,8 @@ interface Pending {
 export interface ClientOptions {
   /** Same default the game client uses for Front Door calls. */
   readonly requestTimeoutMs?: number;
+  /** Same default the game client uses to open the socket. */
+  readonly connectTimeoutMs?: number;
 }
 
 /** Request/response client over a Front Door connection. Push notifications are ignored. */
@@ -49,11 +51,20 @@ export class FrontDoorClient {
 
   static async connect(factory: TransportFactory, options: ClientOptions = {}) {
     let client: FrontDoorClient | undefined;
-    const transport = await factory({
-      onData: (chunk) => client?.handleData(chunk),
-      onClose: (error) => client?.handleClose(error),
-    });
+    const early: ((client: FrontDoorClient) => void)[] = [];
+    const dispatch = (event: (client: FrontDoorClient) => void) => {
+      if (client) event(client);
+      else early.push(event);
+    };
+    const transport = await withConnectTimeout(
+      factory({
+        onData: (chunk) => dispatch((c) => c.handleData(chunk)),
+        onClose: (error) => dispatch((c) => c.handleClose(error)),
+      }),
+      options.connectTimeoutMs ?? 10_000,
+    );
     client = new FrontDoorClient(transport, options.requestTimeoutMs ?? 20_000);
+    for (const event of early) event(client);
     return client;
   }
 
@@ -89,15 +100,22 @@ export class FrontDoorClient {
     }
     for (const frame of frames) {
       if (frame.type === MessageType.Ping) {
-        this.transport.write(encodeFrame(MessageType.Pong, SerializationFormat.Json, frame.body));
-      } else if (frame.type === MessageType.Msg) {
+        const format = frame.format ?? SerializationFormat.Json;
+        this.transport.write(encodeFrame(MessageType.Pong, format, frame.body));
+      } else if (frame.type === MessageType.Msg && frame.format !== SerializationFormat.Json) {
         this.handleMessage(frame.body);
       }
     }
   }
 
   private handleMessage(body: Uint8Array): void {
-    const response = decodeResponse(body);
+    let response: ReturnType<typeof decodeResponse>;
+    try {
+      response = decodeResponse(body);
+    } catch {
+      // A reply that cannot be decoded matches no request; its request times out.
+      return;
+    }
     const pending = this.pending.get(response.transId);
     if (!pending) return;
     this.pending.delete(response.transId);
@@ -120,6 +138,27 @@ export class FrontDoorClient {
     }
     this.pending.clear();
   }
+}
+
+function withConnectTimeout(pending: Promise<Transport>, ms: number): Promise<Transport> {
+  return new Promise((resolve, reject) => {
+    let timedOut = false;
+    const timer = setTimeout(() => {
+      timedOut = true;
+      reject(new FrontDoorError("Connection timed out"));
+    }, ms);
+    pending.then(
+      (transport) => {
+        clearTimeout(timer);
+        if (timedOut) transport.close();
+        else resolve(transport);
+      },
+      (error: unknown) => {
+        clearTimeout(timer);
+        reject(error);
+      },
+    );
+  });
 }
 
 /** TLS transport over Bun sockets, buffering writes the socket could not take at once. */
