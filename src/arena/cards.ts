@@ -17,12 +17,24 @@ export interface CardCatalog {
   printing(grpId: number): CardPrinting | undefined;
   /** Card title (shared by every printing) and rarity, from the game's CardRarity. */
   details(grpId: number): CardDetails | undefined;
+  /**
+   * Titles a format's sets make legal, the way the game's card database works it out: every
+   * basic land, plus primary printings in those sets, Alchemy versions only where the format
+   * uses them, and only commons (Pauper) or up to uncommons (Artisan) when asked.
+   */
+  legalTitles(sets: readonly string[], rules: LegalityRules): Set<number>;
   /** Every non-token printing whose name matches, ignoring case and accents. */
   printings(name: string): CardPrinting[];
 }
 
 /** CardRarity in the client: 1 is a basic land, then common, uncommon, rare and mythic. */
 export const RARITIES = { 1: "land", 2: "common", 3: "uncommon", 4: "rare", 5: "mythic" } as const;
+
+export interface LegalityRules {
+  readonly rebalanced: boolean;
+  readonly pauper: boolean;
+  readonly artisan: boolean;
+}
 
 export interface CardDetails {
   readonly titleId: number;
@@ -32,6 +44,7 @@ export interface CardDetails {
 export const emptyCatalog: CardCatalog = {
   nameOf: () => undefined,
   details: () => undefined,
+  legalTitles: () => new Set(),
   printing: () => undefined,
   printings: () => [],
 };
@@ -114,6 +127,25 @@ export function openCatalog(db: Database, language: Language): CardCatalog {
     },
     nameOf,
     details: (grpId) => detailsQuery?.get(grpId) ?? undefined,
+    legalTitles: (sets, rules) => {
+      const rarity = rules.pauper ? "AND Rarity <= 2 " : rules.artisan ? "AND Rarity <= 3 " : "";
+      const rebalanced = rules.rebalanced
+        ? "AND (IsRebalanced = 1 OR RebalancedCardGrpId = 0) "
+        : "AND IsRebalanced = 0 ";
+      const inSets =
+        sets.length > 0 ? `AND ExpansionCode IN (${sets.map(() => "?").join(",")})` : "";
+      try {
+        const rows = db
+          .query<{ titleId: number }, string[]>(
+            `SELECT DISTINCT TitleId AS titleId FROM Cards
+             WHERE TitleId IS NOT NULL AND (Supertypes = 1 OR (IsPrimaryCard = 1 ${rebalanced}${rarity}${inSets}))`,
+          )
+          .all(...sets);
+        return new Set(rows.map((row) => row.titleId));
+      } catch {
+        return new Set();
+      }
+    },
     printings: (name) => {
       for (const query of printingQueries) {
         const rows = query.all(name.trim());

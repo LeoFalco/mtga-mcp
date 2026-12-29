@@ -16,11 +16,11 @@ service: use it on your own account at your own risk.
 | `export_deck` | Writes a deck as text in MTG Arena's export format.                                                         |
 | `import_deck` | Replaces a deck's cards with a list in that format. Previews unless `dry_run` is false.                     |
 | `create_deck` | Creates a deck from a list in that format or as a copy of another deck. Previews unless `dry_run` is false. |
-| `check_deck`  | Lists the cards of a deck you do not own enough copies of and the wildcards needed.                         |
+| `check_deck`  | Lists the cards you do not own enough copies of, the wildcards needed, and what breaks the format's rules.  |
 
 Every tool that writes previews by default; pass `dry_run: false` to save. `update_deck` and
-`import_deck` overwrite the deck on your account when they save. Format legality is not
-checked yet; the game shows such a deck as invalid. Deleting decks is not supported.
+`import_deck` overwrite the deck on your account when they save. Saving does not check
+format legality; run `check_deck` for that. Deleting decks is not supported.
 
 The server never takes over a session: while MTG Arena is open on the same
 account, tools fail with a message asking you to close the game.

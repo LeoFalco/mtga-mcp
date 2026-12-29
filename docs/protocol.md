@@ -119,6 +119,21 @@ Wildcard balances are not in any plain read call found so far: they arrive with 
 (1), the call the game makes when a session starts, and in inventory update messages.
 `Currency_GetCurrencies` (800) returns gold, gems and tokens only.
 
+## Formats
+
+`GetFormats` (6) takes an empty request and, unlike the deck calls, answers with a protobuf
+payload (`GetFormatsResponse`); [`proto/formats.proto`](../proto/formats.proto) describes the
+fields this server reads. Each format (`FormatConfigInfo`) has a name, a type (3 is
+constructed), legal set codes, banned, suspended and allowed card titles, per-title quotas, a
+card count rule (0 up to 4 copies, 1 singleton, 2 unrestricted), zone size quotas and whether
+it uses Alchemy (rebalanced) cards.
+
+The client works out legal titles from the local card database
+(`SqlDirectDatabaseUtilities.GetTitleIdsLegalForFormatData`): every basic land, plus primary
+printings whose `ExpansionCode` is in the legal sets, rebalanced versions only when the format
+uses them, and only commons for Pauper or up to uncommons for Artisan formats (matched by
+name). Allowed titles are added and banned and suspended titles removed.
+
 ## 7. Localized names
 
 Precon and other server-made decks carry a localization key instead of a name, as

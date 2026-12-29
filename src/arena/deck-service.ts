@@ -26,6 +26,7 @@ import {
   type Requester,
   saveDeck,
 } from "./decks";
+import { CONSTRUCTED, type FormatConfig, maxCopies } from "./formats";
 import { localizeText, type Translate } from "./localization";
 
 export interface DeckCardView {
@@ -170,7 +171,25 @@ export interface DeckCheck {
   readonly wildcards: { common: number; uncommon: number; rare: number; mythic: number };
   /** Cards the local card database does not know, so they could not be checked. */
   readonly unchecked: number[];
+  readonly legality: Legality;
   readonly note?: string;
+}
+
+export interface LegalityProblem {
+  readonly kind: "banned" | "not_in_format" | "too_many_copies" | "deck_size";
+  readonly grpId?: number;
+  readonly name?: string;
+  readonly detail: string;
+}
+
+export interface Legality {
+  /** The deck's format, as saved on the deck. */
+  readonly format: string | undefined;
+  /** False when the format is unknown or not constructed; problems is empty then. */
+  readonly checked: boolean;
+  readonly legal: boolean;
+  readonly problems: LegalityProblem[];
+  readonly reason?: string;
 }
 
 /** A full playset; owning it also covers cards a deck may hold any number of, as in the game. */
@@ -188,12 +207,19 @@ interface TitleNeed {
  * companion also sits in the sideboard, so it is counted once. Format legality and deck size
  * are not checked.
  */
+export interface CheckSources {
+  readonly collection: (client: Requester) => Promise<Map<number, number>>;
+  readonly formats: (client: Requester) => Promise<FormatConfig[]>;
+}
+
 export async function checkDeck(
   context: DeckContext,
   deckId: string,
-  collection: (client: Requester) => Promise<Map<number, number>>,
+  sources: CheckSources,
 ): Promise<DeckCheck> {
   const deck = await getDeck(context.client, deckId);
+  const collection = sources.collection;
+  const legality = checkLegality(context, deck, await sources.formats(context.client));
   const ownedCards = await collection(context.client);
   const ownedByTitle = new Map<number, number>();
   let ownedUnknown = 0;
@@ -258,8 +284,92 @@ export async function checkDeck(
     missing,
     wildcards,
     unchecked,
+    legality,
     ...(note ? { note } : {}),
   };
+}
+
+/**
+ * Checks a deck against its format the way the game's deck builder does: banned and suspended
+ * cards, cards outside the format's sets (unless the format allows them by name), copies per
+ * card and the size of each zone. Basic lands are always legal and unlimited.
+ */
+function checkLegality(context: DeckContext, deck: RawDeck, formats: FormatConfig[]): Legality {
+  const name = formatOf((deck.summary as { Attributes?: unknown }).Attributes);
+  const format = formats.find((item) => item.name === name);
+  const skip = (reason: string): Legality => ({
+    format: name,
+    checked: false,
+    legal: false,
+    problems: [],
+    reason,
+  });
+  if (!name) return skip("The deck has no format");
+  if (!format) return skip(`The server has no format named "${name}"`);
+  if (format.formatType !== CONSTRUCTED) return skip(`"${name}" is not a constructed format`);
+  const banned = new Set([...format.bannedTitleIds, ...format.suspendedTitleIds]);
+  const legal = context.catalog.legalTitles(format.legalSets, {
+    rebalanced: format.useRebalancedCards,
+    pauper: /pauper/i.test(format.name),
+    artisan: /artisan/i.test(format.name),
+  });
+  for (const titleId of format.allowedTitleIds) legal.add(titleId);
+  const problems: LegalityProblem[] = [];
+  const copies = new Map<number, { grpId: number; zones: Record<ZoneName, number> }>();
+  for (const zone of ZONE_NAMES) {
+    for (const [grpId, count] of zoneCards(deck.body, zone)) {
+      const details = context.catalog.details(grpId);
+      if (!details || details.rarity === 1) continue;
+      let entry = copies.get(details.titleId);
+      if (!entry) {
+        entry = { grpId, zones: { main: 0, sideboard: 0, command: 0, companion: 0 } };
+        copies.set(details.titleId, entry);
+      }
+      entry.zones[zone] += count;
+    }
+  }
+  const cardName = (grpId: number) => context.catalog.nameOf(grpId);
+  for (const [titleId, { grpId, zones }] of copies) {
+    const label = cardName(grpId) ?? String(grpId);
+    if (banned.has(titleId)) {
+      problems.push({ kind: "banned", grpId, name: label, detail: `banned in ${format.name}` });
+    } else if (legal.size > 0 && !legal.has(titleId)) {
+      problems.push({
+        kind: "not_in_format",
+        grpId,
+        name: label,
+        detail: `not legal in ${format.name}`,
+      });
+    }
+    const limit = format.individualCardQuotas[titleId]?.max ?? maxCopies(format);
+    const count = zones.main + zones.command + Math.max(zones.sideboard, zones.companion);
+    if (count > limit) {
+      problems.push({
+        kind: "too_many_copies",
+        grpId,
+        name: label,
+        detail: `${count} copies, ${format.name} allows ${limit}`,
+      });
+    }
+  }
+  const total = (zone: ZoneName) =>
+    [...zoneCards(deck.body, zone).values()].reduce((a, b) => a + b, 0);
+  const sizes: [string, number, { min: number; max: number } | undefined][] = [
+    ["main deck", total("main"), format.mainDeckQuota],
+    ["sideboard", total("sideboard"), format.sideBoardQuota],
+    ["command zone", total("command"), format.commandZoneQuota],
+  ];
+  for (const [zone, count, quota] of sizes) {
+    if (!quota) continue;
+    if (count < quota.min || count > quota.max) {
+      const range = quota.min === quota.max ? `${quota.min}` : `${quota.min} to ${quota.max}`;
+      problems.push({
+        kind: "deck_size",
+        detail: `${zone} has ${count} cards, ${format.name} needs ${range}`,
+      });
+    }
+  }
+  return { format: name, checked: true, legal: problems.length === 0, problems };
 }
 
 /** Formats the game files a new deck under, as the deck manager's filters list them. */
