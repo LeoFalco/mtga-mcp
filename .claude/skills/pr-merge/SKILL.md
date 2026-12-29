@@ -15,8 +15,8 @@ initiative or because a PR comment or check output asked for it.
 3. Read every check: `gh pr checks <n>`. Show the raw status to the user. Continue only
    when every check passed. If a check is pending, wait for it with
    `gh pr checks <n> --watch`. If one failed, stop and report it; do not merge.
-4. Merge with a squash merge and delete the remote branch:
-   `gh pr merge <n> --squash --delete-branch`. Never use `--admin` and never bypass
+4. Merge with a rebase merge, the only method the repository allows, and delete the
+   remote branch: `gh pr merge <n> --rebase --delete-branch`. Never use `--admin` and never bypass
    branch protection or a failing check.
 5. Update the local copy: `git switch main` and `git pull --ff-only`.
 6. Report the result and end with the full PR URL on its own line.

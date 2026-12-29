@@ -5,6 +5,7 @@ import {
   PlayerConditions,
   SessionError,
 } from "../../src/arena/session";
+import type { OAuthTokens } from "../../src/auth/oauth";
 import type { TokenStore } from "../../src/auth/token-store";
 import { CmdType } from "../../src/gen/envelope_pb";
 import { FrontDoorClient } from "../../src/protocol/connection";
@@ -16,6 +17,12 @@ function memoryStore(initial?: string): TokenStore & { value: string | undefined
     load: async () => store.value,
     save: async (token: string) => {
       store.value = token;
+    },
+    rotate: async (refresh: (token: string) => Promise<OAuthTokens>) => {
+      if (!store.value) return undefined;
+      const tokens = await refresh(store.value);
+      store.value = tokens.refreshToken;
+      return tokens;
     },
     clear: async () => {
       store.value = undefined;
