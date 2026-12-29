@@ -470,29 +470,37 @@ export async function deleteDeckById(
     return {
       deleted: false,
       deck: view,
-      note: `Nothing was deleted. Deleting cannot be undone; to delete, ask the user to confirm and call again with dry_run false and confirm_name "${view.name}".`,
+      note: "Nothing was deleted. Deleting cannot be undone: show the user this deck, ask them to confirm by typing its name, and pass what they typed as confirm_name with dry_run false. A deck with no name is confirmed by its id.",
     };
   }
-  const stored = String(deck.summary["Name"] ?? "");
+  // Use the id as the server stores it; the lookup ignored case.
+  const storedId = String(deck.summary["DeckId"] ?? deckId);
+  const accepted = [view.name.trim(), String(deck.summary["Name"] ?? "").trim()].filter(Boolean);
+  if (accepted.length === 0) accepted.push(storedId);
   const typed = input.confirmName?.trim();
-  if (!typed || (typed !== view.name && typed !== stored)) {
+  if (!typed || !accepted.includes(typed)) {
     throw new DeckEditError(
-      `Nothing was deleted: confirm_name must be the deck's name exactly, "${view.name}"`,
+      "Nothing was deleted: confirm_name must be the deck's name exactly as the user typed it",
     );
   }
-  await deleteDeck(context.client, deckId);
-  const wanted = deckId.toLowerCase();
+  await deleteDeck(context.client, storedId);
+  const wanted = storedId.toLowerCase();
   const still = (await listDecks(context.client).catch(() => undefined))?.some(
     (item) => item.id.toLowerCase() === wanted,
   );
+  if (still) {
+    return {
+      deleted: false,
+      deck: view,
+      note: "The server answered the delete, but the deck is still in the list. Check in the game before trying again.",
+    };
+  }
   return {
     deleted: true,
     deck: view,
     ...(still === undefined
       ? { note: "Deleted. Reading the deck list back failed, so this could not be confirmed." }
-      : still
-        ? { note: "The server confirmed the deletion, but the deck still shows in the list." }
-        : {}),
+      : {}),
   };
 }
 
