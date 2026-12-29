@@ -86,7 +86,8 @@ See [docs/protocol.md](docs/protocol.md).
 ```sh
 bun install
 bun run gen     # regenerate src/gen from proto/
-bun run check   # lint, type check and tests
+bun run check     # lint, type check and tests
+bun run preflight # generated code up to date, then check (the pre-push hook runs it)
 ```
 
 ## License

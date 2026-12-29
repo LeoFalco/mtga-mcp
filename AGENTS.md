@@ -8,7 +8,8 @@ client update.
 
 - Everything in the repository is in English: code, identifiers, comments, commit messages.
 - Stack: Bun 1.5 and TypeScript in strict mode. Tests with `bun test`, lint and format
-  with Biome, type check with `tsc --noEmit`. Run `bun run check` before every push;
+  with Biome, type check with `tsc --noEmit`. Run `bun run preflight` before every push (the Husky
+  `pre-push` hook runs it; `pre-commit` runs Biome on the staged files);
   CI runs the same steps.
 - Never commit decompiled client code. Decompiled sources live in `re/`, which is
   gitignored. Describe protocol findings in your own words and cite the client type name.
