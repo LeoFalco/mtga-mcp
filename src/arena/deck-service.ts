@@ -97,22 +97,28 @@ export interface ImportDeckInput {
   readonly dryRun?: boolean;
 }
 
-/** A line given by name only (or name and set) and the printing chosen for it. */
+/** A line that did not name one exact printing, and the printing chosen for it. */
 export interface PickedPrinting {
   readonly line: number;
   readonly grpId: number;
   readonly name: string;
   readonly set: string;
   readonly collectorNumber: string;
+  /** Set and number from the text that matched no printing, when there were any. */
+  readonly requested?: string;
 }
 
 export interface ImportDeckResult extends UpdateDeckResult {
   readonly picked: PickedPrinting[];
+  /** Cards the local card database does not know; the import leaves them in the deck. */
+  readonly keptUnknown: number[];
 }
 
 /**
  * Replaces every zone of a deck with a deck list in the game's text format. Zones the text
- * leaves out end up empty. Any line that cannot be read or matched stops the import.
+ * leaves out end up empty, except for cards the local card database does not know, which
+ * the text cannot name. The About section's Name renames the deck unless input.name is
+ * given. Any line that cannot be read or matched stops the import.
  */
 export async function importDeck(
   context: DeckContext,
@@ -133,7 +139,12 @@ export async function importDeck(
         problems.push(`line ${line.line}: ${choice}`);
         continue;
       }
-      if (choice.picked) picked.push({ line: line.line, ...choice.printing });
+      if (choice.picked) {
+        const requested = choice.exact
+          ? undefined
+          : [line.set, line.collectorNumber].filter(Boolean).join(" ");
+        picked.push({ line: line.line, ...choice.printing, ...(requested ? { requested } : {}) });
+      }
       cards.set(choice.printing.grpId, (cards.get(choice.printing.grpId) ?? 0) + line.count);
     }
     wanted.set(zone, cards);
@@ -145,15 +156,19 @@ export async function importDeck(
     throw new DeckEditError("The text has no cards");
   }
   const changes: CardChange[] = [];
+  const keptUnknown: number[] = [];
   for (const zone of ZONE_NAMES) {
     const target = wanted.get(zone) ?? new Map<number, number>();
     for (const grpId of zoneCards(deck.body, zone).keys()) {
-      if (!target.has(grpId)) changes.push({ action: "set", grpId, count: 0, zone });
+      if (target.has(grpId)) continue;
+      if (context.catalog.nameOf(grpId) === undefined) keptUnknown.push(grpId);
+      else changes.push({ action: "set", grpId, count: 0, zone });
     }
     for (const [grpId, count] of target) changes.push({ action: "set", grpId, count, zone });
   }
-  const result = await edit(context, deckId, deck, changes, input.name, input.dryRun ?? true);
-  return { ...result, picked };
+  const name = input.name ?? parsed.name;
+  const result = await edit(context, deckId, deck, changes, name, input.dryRun ?? true);
+  return { ...result, picked, keptUnknown };
 }
 
 /** The deck as text in the game's export format, plus cards the catalog does not know. */
@@ -180,29 +195,35 @@ export async function exportDeck(
 }
 
 /**
- * Chooses the printing for one line. Set and collector number narrow the choice; among what
- * is left, a printing already in the deck wins, then the newest. A choice among several is
- * reported back as picked.
+ * Chooses the printing for one line. Like the game, set and number narrow the choice when
+ * they match and are otherwise ignored (lists from other sites use other set codes). Among
+ * what is left, a printing already in the deck wins, then the newest. Any choice that the
+ * text did not pin down exactly is reported back as picked.
  */
 function pickPrinting(
   line: DeckLine,
   inDeck: ReadonlySet<number>,
   catalog: CardCatalog,
-): { printing: CardPrinting; picked: boolean } | string {
+): { printing: CardPrinting; picked: boolean; exact: boolean } | string {
   const all = catalog.printings(line.name);
   if (all.length === 0) return `no card named "${line.name}"`;
   const same = (a: string, b: string | undefined) => !b || a.toLowerCase() === b.toLowerCase();
-  const matches = all.filter(
+  const exact = all.filter(
     (p) => same(p.set, line.set) && same(p.collectorNumber, line.collectorNumber),
   );
-  const where = [line.set, line.collectorNumber].filter(Boolean).join(" ");
-  const newest = matches.reduce<CardPrinting | undefined>(
-    (best, p) => (best && best.grpId > p.grpId ? best : p),
-    undefined,
-  );
+  const inSet = all.filter((p) => same(p.set, line.set));
+  // Same number under another set code, as with DOM in lists and DAR in the game.
+  const sameNumber = line.collectorNumber
+    ? all.filter((p) => same(p.collectorNumber, line.collectorNumber))
+    : [];
+  const matches = [exact, inSet, sameNumber, all].find((list) => list.length > 0) ?? all;
+  const newest = matches.reduce((best, p) => (best.grpId > p.grpId ? best : p));
   const chosen = matches.find((p) => inDeck.has(p.grpId)) ?? newest;
-  if (!chosen) return `no printing of "${line.name}" is ${where}`;
-  return { printing: chosen, picked: matches.length > 1 };
+  return {
+    printing: chosen,
+    picked: matches.length > 1 || exact.length === 0,
+    exact: exact.length > 0,
+  };
 }
 
 function cardsIn(body: DeckBody): Set<number> {
@@ -221,7 +242,9 @@ async function edit(
   const oldName = String(deck.summary["Name"] ?? "");
   const newName = name?.trim();
   if (name !== undefined && !newName) throw new DeckEditError("The deck name cannot be empty");
-  const renamed = newName && newName !== oldName ? { from: oldName, to: newName } : undefined;
+  // A localized deck stores a key; its display name, as export_deck writes it, is no rename.
+  const sameName = newName === oldName || newName === localizeText(oldName, context.translate);
+  const renamed = newName && !sameName ? { from: oldName, to: newName } : undefined;
   if (diff.length === 0 && !renamed) {
     throw new DeckEditError("These changes leave the deck as it is");
   }

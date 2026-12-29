@@ -55,9 +55,9 @@ export function sectionHeaders(translate: Translate): Map<string, Section> {
 }
 
 /**
- * Parses a deck list the way the game's importer reads it: a header line switches section;
- * without headers, each block after a blank line goes to the next of main, sideboard and
- * command zone.
+ * Parses a deck list the way the game's importer reads it: a header line switches section, and
+ * each block after a blank line that has no header of its own goes to the next of main,
+ * sideboard and command zone (counting only such blocks), even after a header.
  */
 export function parseDeckText(text: string, headers: Map<string, Section>): ParsedDeckText {
   const zones: Record<ZoneName, DeckLine[]> = {
@@ -84,13 +84,14 @@ export function parseDeckText(text: string, headers: Map<string, Section>): Pars
       blankBefore = false;
       continue;
     }
-    if (section === undefined || (blankBefore && section !== "about")) {
+    if (section === undefined || blankBefore) {
       section = DEFAULT_SECTIONS[Math.min(nextDefault++, DEFAULT_SECTIONS.length - 1)];
     }
     blankBefore = false;
     if (section === "about") {
       const match = /^name\s+(.+)$/i.exec(line);
       if (match?.[1]) name = match[1].trim();
+      else invalid.push({ line: index + 1, text: line });
       continue;
     }
     const card = CARD_LINE.exec(line);

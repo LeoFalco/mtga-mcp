@@ -30,6 +30,20 @@ describe("parseDeckText", () => {
     expect(parsed.zones.command.map((l) => l.name)).toEqual(["D", "E"]);
   });
 
+  test("like the game, a block after a blank line goes to the next default zone even after a header", () => {
+    const parsed = parseDeckText("Sideboard\n1 A\n\n4 B\n\n2 C", headers);
+    expect(parsed.zones.main.map((l) => l.name)).toEqual(["B"]);
+    expect(parsed.zones.sideboard.map((l) => l.name)).toEqual(["A", "C"]);
+    expect(parsed.zones.command).toHaveLength(0);
+  });
+
+  test("ends the About section at a blank line and reports lines other than Name", () => {
+    const parsed = parseDeckText("About\nName X\nFormat Standard\n\n4 A", headers);
+    expect(parsed.name).toBe("X");
+    expect(parsed.invalid).toEqual([{ line: 3, text: "Format Standard" }]);
+    expect(parsed.zones.main.map((l) => l.name)).toEqual(["A"]);
+  });
+
   test("accepts headers in the configured language, any case", () => {
     const parsed = parseDeckText("DECK\n4 A\nreserva\n1 B", headers);
     expect(parsed.zones.main).toHaveLength(1);
