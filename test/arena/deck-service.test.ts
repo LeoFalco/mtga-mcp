@@ -200,13 +200,44 @@ describe("importDeck", () => {
   test("stops on any line it cannot read or match, saving nothing", async () => {
     const { context, sent } = fakeServer([{ cardId: 10, quantity: 4 }]);
     const attempt = importDeck(context, id, {
-      text: "4 Lightning Strike (M19) 152\nfour Shock\n2 Nope\n1 Shock (XXX) 1",
+      text: "4 Lightning Strike (M19) 152\nfour Shock\n2 Nope",
       dryRun: false,
     });
     await expect(attempt).rejects.toThrow(
-      /line 2: cannot read "four Shock".*line 3: no card named "Nope".*line 4: no printing of "Shock" is XXX 1/,
+      /line 2: cannot read "four Shock".*line 3: no card named "Nope"/,
     );
     expect(sent).not.toContain(CmdType.DECK_UPSERT_DECK_V3);
+  });
+
+  test("falls back to the name when set and number match no printing, and reports it", async () => {
+    const { context } = fakeServer([{ cardId: 20, quantity: 1 }]);
+    const result = await importDeck(context, id, {
+      text: "1 Shock (XXX) 1\n2 Lightning Strike (M19) 999",
+    });
+    expect(result.picked).toEqual([
+      { line: 1, grpId: 20, name: "Shock", set: "M21", collectorNumber: "159", requested: "XXX 1" },
+      {
+        line: 2,
+        grpId: 10,
+        name: "Lightning Strike",
+        set: "M19",
+        collectorNumber: "152",
+        requested: "M19 999",
+      },
+    ]);
+  });
+
+  test("keeps cards the catalog does not know and renames from the About section", async () => {
+    const { context } = fakeServer([
+      { cardId: 10, quantity: 4 },
+      { cardId: 99, quantity: 1 },
+    ]);
+    const result = await importDeck(context, id, {
+      text: "About\nName Burn\n\nDeck\n3 Lightning Strike (M19) 152",
+    });
+    expect(result.keptUnknown).toEqual([99]);
+    expect(result.renamed).toEqual({ from: "Red Deck", to: "Burn" });
+    expect(result.changes.map((c) => c.grpId)).toEqual([10]);
   });
 
   test("round-trips an export", async () => {

@@ -105,7 +105,7 @@ export function createServer(deps: ServerDeps): McpServer {
     {
       title: "Export deck",
       description:
-        "Writes a deck as text in MTG Arena's export format (About, Commander, Companion, Deck, Sideboard sections; lines like '4 Lightning Strike (M19) 152'). Fails while the game is open.",
+        "Writes a deck as text in MTG Arena's export format with English card names (About, Commander, Companion, Deck, Sideboard sections; lines like '4 Lightning Strike (M19) 152'). Fails while the game is open.",
       inputSchema: { deck_id: deckId },
       annotations: { readOnlyHint: true, openWorldHint: true },
     },
@@ -128,7 +128,7 @@ export function createServer(deps: ServerDeps): McpServer {
     {
       title: "Import deck",
       description:
-        "Replaces all cards of an existing deck with a deck list in MTG Arena's text format; zones the text leaves out become empty. Lines without set and number use the printing already in the deck, else the newest, and the result lists those choices. Any line that cannot be read or matched stops the import. Previews unless dry_run is false; saving overwrites the deck. Fails while the game is open.",
+        "Replaces all cards of an existing deck with a deck list in MTG Arena's text format; zones the text leaves out become empty (cards the local card database does not know are kept). A 'Name' line in the About section renames the deck unless name is given. Lines whose set and number do not pin one printing use the printing already in the deck, else the newest, and the result lists those choices. A line that cannot be read or names an unknown card stops the import. Previews unless dry_run is false; saving overwrites the deck. Fails while the game is open.",
       inputSchema: {
         deck_id: deckId,
         text: z.string().min(1).describe("Deck list in MTG Arena's import format"),

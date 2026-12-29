@@ -17,7 +17,14 @@ async function connect(overrides: Partial<ServerDeps> = {}) {
     getDeck: async () => deck,
     updateDeck: async () => ({ saved: false, renamed: undefined, changes: [], deck }),
     exportDeck: async () => ({ text: "Deck\n1 A\n", unknownCards: [] }),
-    importDeck: async () => ({ saved: false, renamed: undefined, changes: [], deck, picked: [] }),
+    importDeck: async () => ({
+      saved: false,
+      renamed: undefined,
+      changes: [],
+      deck,
+      picked: [],
+      keptUnknown: [],
+    }),
     ...overrides,
   });
   const client = new Client({ name: "test", version: "0" });
@@ -156,7 +163,7 @@ test("import_deck previews by default", async () => {
   const client = await connect({
     importDeck: async (_, input) => {
       dryRun = input.dryRun;
-      return { saved: false, renamed: undefined, changes: [], deck, picked: [] };
+      return { saved: false, renamed: undefined, changes: [], deck, picked: [], keptUnknown: [] };
     },
   });
   await client.callTool({ name: "import_deck", arguments: { deck_id: deck.id, text: "1 A" } });

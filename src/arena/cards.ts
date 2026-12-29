@@ -13,7 +13,7 @@ export interface CardPrinting {
 /** Card names from the client's card database (SQLite), in one language with English fallback. */
 export interface CardCatalog {
   nameOf(grpId: number): string | undefined;
-  /** Name, set and collector number of one card. */
+  /** English name, set and collector number of one card, as the game exports it. */
   printing(grpId: number): CardPrinting | undefined;
   /** Every non-token printing whose name matches, ignoring case and accents. */
   printings(name: string): CardPrinting[];
@@ -66,7 +66,7 @@ export function openCatalog(db: Database, language: Language): CardCatalog {
   return {
     printing: (grpId) => {
       const row = printingQuery?.get(grpId);
-      const name = nameOf(grpId);
+      const name = nameQueries.at(-1)?.get(grpId)?.name ?? nameOf(grpId);
       return row && name ? { grpId, name, ...row } : undefined;
     },
     nameOf,
