@@ -1,4 +1,13 @@
-import { mkdir, readFile, rm, stat, utimes, writeFile } from "node:fs/promises";
+import {
+  type FileHandle,
+  mkdir,
+  open,
+  readFile,
+  rm,
+  stat,
+  utimes,
+  writeFile,
+} from "node:fs/promises";
 import { dirname } from "node:path";
 
 export class LockTimeoutError extends Error {
@@ -91,11 +100,20 @@ async function acquire(lockPath: string, owner: string, options: LockOptions): P
 async function inspect(
   lockPath: string,
 ): Promise<{ owner: string; mtime: number } | "gone" | undefined> {
+  // One handle for both, so the age and the owner come from the same file.
+  let handle: FileHandle;
   try {
-    const [info, owner] = await Promise.all([stat(lockPath), readFile(lockPath, "utf8")]);
-    return { owner, mtime: info.mtimeMs };
+    handle = await open(lockPath, "r");
   } catch (error) {
     return errorCode(error) === "ENOENT" ? "gone" : undefined;
+  }
+  try {
+    const info = await handle.stat();
+    return { owner: await handle.readFile("utf8"), mtime: info.mtimeMs };
+  } catch {
+    return undefined;
+  } finally {
+    await handle.close();
   }
 }
 
