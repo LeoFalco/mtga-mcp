@@ -59,6 +59,14 @@ function inflate(bytes: Uint8Array): Uint8Array {
   return Bun.gunzipSync(new Uint8Array(bytes));
 }
 
+/** A reply whose payload is a protobuf message (google.protobuf.Any), already decompressed. */
+export class ProtobufPayload {
+  constructor(
+    readonly typeUrl: string,
+    readonly bytes: Uint8Array,
+  ) {}
+}
+
 export function decodeResponse(bytes: Uint8Array): DecodedResponse {
   let response: ReturnType<typeof fromBinary<typeof ResponseSchema>>;
   try {
@@ -74,6 +82,15 @@ export function decodeResponse(bytes: Uint8Array): DecodedResponse {
       code: response.error.code,
       message: response.error.message,
     };
+  }
+  if (response.payload.case === "protobufPayload") {
+    try {
+      const any = response.payload.value;
+      const bytes = response.compressed ? inflate(any.value) : any.value;
+      return { kind: "result", transId, payload: new ProtobufPayload(any.typeUrl, bytes) };
+    } catch (error) {
+      throw new ResponseDecodeError(messageOf(error), transId);
+    }
   }
   if (response.payload.case !== "jsonPayload") {
     return { kind: "result", transId, payload: undefined };

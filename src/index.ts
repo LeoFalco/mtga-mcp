@@ -12,6 +12,7 @@ import {
   viewDeck,
 } from "./arena/deck-service";
 import { listDecks } from "./arena/decks";
+import { getFormats } from "./arena/formats";
 import { withSession } from "./arena/index";
 import {
   installDirsFromEnv,
@@ -43,6 +44,9 @@ const server = createServer({
   exportDeck: (deckId) => withDeckContext((context) => exportDeck(context, deckId)),
   importDeck: (deckId, input) => withDeckContext((context) => importDeck(context, deckId, input)),
   createDeck: (input) => withDeckContext((context) => createDeck(context, input)),
-  checkDeck: (deckId) => withDeckContext((context) => checkDeck(context, deckId, getCollection)),
+  checkDeck: (deckId) =>
+    withDeckContext((context) =>
+      checkDeck(context, deckId, { collection: getCollection, formats: getFormats }),
+    ),
 });
 await server.connect(new StdioServerTransport());

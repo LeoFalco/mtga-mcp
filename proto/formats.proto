@@ -1,0 +1,38 @@
+syntax = "proto3";
+
+package mtga.frontdoor;
+
+// Reply to GetFormats (6). Field numbers follow the client's GetFormatsResponse and
+// FormatConfigInfo messages; fields this server does not use are left out.
+message GetFormatsResponse {
+  repeated FormatConfig formats = 1;
+}
+
+message FormatQuota {
+  int32 min = 1;
+  int32 max = 2;
+}
+
+message FormatConfig {
+  string name = 1;
+  repeated string sets = 2;
+  repeated string legal_sets = 3;
+  repeated string filter_sets = 4;
+  repeated uint32 banned_title_ids = 5;
+  repeated uint32 suspended_title_ids = 6;
+  repeated uint32 allowed_title_ids = 7;
+  repeated uint32 suppressed_title_ids = 8;
+  map<uint32, FormatQuota> individual_card_quotas = 9;
+  // CardCountRule: 0 none (4 copies), 1 singleton, 2 unrestricted.
+  int32 card_count_restriction = 10;
+  // EFormatType: 0 none, 1 draft, 2 sealed, 3 constructed.
+  int32 format_type = 11;
+  FormatQuota main_deck_quota = 12;
+  FormatQuota side_board_quota = 13;
+  FormatQuota command_zone_quota = 14;
+  // FormatSideboardBehavior: 0 normal, 1 companion only.
+  int32 sideboard_behavior = 15;
+  bool use_rebalanced_cards = 16;
+  repeated uint32 allowed_commander_title_ids = 17;
+  repeated uint32 banned_as_commander_title_ids = 23;
+}

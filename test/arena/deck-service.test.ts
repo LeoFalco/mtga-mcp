@@ -1,4 +1,5 @@
 import { describe, expect, test } from "bun:test";
+import { create } from "@bufbuild/protobuf";
 import type { CardCatalog, CardPrinting } from "../../src/arena/cards";
 import { DeckEditError } from "../../src/arena/deck-edit";
 import {
@@ -11,6 +12,7 @@ import {
   viewDeck,
 } from "../../src/arena/deck-service";
 import { CmdType } from "../../src/gen/envelope_pb";
+import { FormatConfigSchema, FormatQuotaSchema } from "../../src/gen/formats_pb";
 
 const id = "e780ec2f-3683-4140-b906-0d06bff538e2";
 const printings: CardPrinting[] = [
@@ -21,6 +23,8 @@ const printings: CardPrinting[] = [
 const catalog: CardCatalog = {
   nameOf: (grpId) => printings.find((p) => p.grpId === grpId)?.name,
   printing: (grpId) => printings.find((p) => p.grpId === grpId),
+  // Titles 100 (Lightning Strike) and 300 (basic land) are in the fake format's sets.
+  legalTitles: (sets) => new Set(sets.length > 0 ? [100, 300] : []),
   details: (grpId) =>
     ({
       10: { titleId: 100, rarity: 2 },
@@ -367,7 +371,10 @@ describe("createDeck", () => {
 });
 
 describe("checkDeck", () => {
-  const owning = (cards: [number, number][]) => async () => new Map(cards);
+  const owning = (cards: [number, number][]) => ({
+    collection: async () => new Map(cards),
+    formats: async () => [],
+  });
 
   test("counts copies by card across printings and zones, skipping basic lands", async () => {
     const { context } = fakeServer([
@@ -424,7 +431,10 @@ describe("checkDeck edge cases", () => {
       Sideboard: [{ cardId: 20, quantity: 1 }],
       Companions: [{ cardId: 20, quantity: 1 }],
     });
-    const result = await checkDeck(context, id, async () => new Map([[20, 1]]));
+    const result = await checkDeck(context, id, {
+      collection: async () => new Map([[20, 1]]),
+      formats: async () => [],
+    });
     expect(result.complete).toBe(true);
   });
 
@@ -433,7 +443,10 @@ describe("checkDeck edge cases", () => {
       MainDeck: [{ cardId: 40, quantity: 2 }],
       Sideboard: [{ cardId: 41, quantity: 2 }],
     });
-    const result = await checkDeck(context, id, async () => new Map());
+    const result = await checkDeck(context, id, {
+      collection: async () => new Map(),
+      formats: async () => [],
+    });
     expect(result.missing).toEqual([
       { grpId: 41, name: undefined, rarity: "uncommon", needed: 4, owned: 0, missing: 4 },
     ]);
@@ -442,7 +455,65 @@ describe("checkDeck edge cases", () => {
 
   test("warns when owned cards are unknown to the local database", async () => {
     const context = withZones({ MainDeck: [{ cardId: 20, quantity: 2 }] });
-    const result = await checkDeck(context, id, async () => new Map([[95000, 4]]));
+    const result = await checkDeck(context, id, {
+      collection: async () => new Map([[95000, 4]]),
+      formats: async () => [],
+    });
     expect(result.note).toContain("1 cards the local card database does not know");
+  });
+});
+
+describe("checkDeck legality", () => {
+  const quota = (min: number, max: number) => create(FormatQuotaSchema, { min, max });
+  const standard = create(FormatConfigSchema, {
+    name: "Standard",
+    formatType: 3,
+    legalSets: ["M19"],
+    bannedTitleIds: [400],
+    mainDeckQuota: quota(60, 250),
+    sideBoardQuota: quota(0, 15),
+    commandZoneQuota: quota(0, 0),
+  });
+  const sources = {
+    collection: async () => new Map<number, number>(),
+    formats: async () => [standard],
+  };
+
+  test("reports banned cards, cards outside the format, extra copies and deck size", async () => {
+    const { context } = fakeServer([
+      { cardId: 10, quantity: 5 },
+      { cardId: 20, quantity: 1 },
+      { cardId: 40, quantity: 1 },
+      { cardId: 30, quantity: 30 },
+    ]);
+    const { legality } = await checkDeck(context, id, sources);
+    expect(legality).toMatchObject({ format: "Standard", checked: true, legal: false });
+    expect(legality.problems.map((p) => [p.kind, p.grpId])).toEqual([
+      ["too_many_copies", 10],
+      ["not_in_format", 20],
+      ["banned", 40],
+      ["deck_size", undefined],
+    ]);
+    expect(legality.problems.at(-1)?.detail).toBe(
+      "main deck has 37 cards, Standard needs 60 to 250",
+    );
+  });
+
+  test("a legal deck passes, with basic lands unlimited", async () => {
+    const { context } = fakeServer([
+      { cardId: 10, quantity: 4 },
+      { cardId: 30, quantity: 56 },
+    ]);
+    const { legality } = await checkDeck(context, id, sources);
+    expect(legality).toEqual({ format: "Standard", checked: true, legal: true, problems: [] });
+  });
+
+  test("an unknown format is not checked", async () => {
+    const { context } = fakeServer([{ cardId: 10, quantity: 4 }]);
+    const { legality } = await checkDeck(context, id, { ...sources, formats: async () => [] });
+    expect(legality).toMatchObject({
+      checked: false,
+      reason: 'The server has no format named "Standard"',
+    });
   });
 });
