@@ -39,10 +39,8 @@ export interface SessionDeps {
  * already attached (the game client would), so an open game is never disconnected.
  */
 export async function openSession(deps: SessionDeps): Promise<FrontDoorClient> {
-  const stored = await deps.tokens.load();
-  if (!stored) throw new SessionError("Not logged in. Run: bun run login");
-  const tokens = await deps.refresh(stored);
-  await deps.tokens.save(tokens.refreshToken);
+  const tokens = await deps.tokens.rotate(deps.refresh);
+  if (!tokens) throw new SessionError("Not logged in. Run: bun run login");
 
   const client = await deps.connect(await deps.locate());
   try {

@@ -1,13 +1,22 @@
 import { afterEach, describe, expect, test } from "bun:test";
-import { mkdtemp, rm } from "node:fs/promises";
+import { copyFile, mkdtemp, readdir, rename, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { defaultTokenPath, fileTokenStore } from "../../src/auth/token-store";
+import type { OAuthTokens } from "../../src/auth/oauth";
+import { defaultTokenPath, fileTokenStore, type ReplaceOps } from "../../src/auth/token-store";
 
 const dirs: string[] = [];
 afterEach(async () => {
   for (const dir of dirs.splice(0)) await rm(dir, { recursive: true, force: true });
 });
+
+async function tempDir(): Promise<string> {
+  const dir = await mkdtemp(join(tmpdir(), "mtga-mcp-"));
+  dirs.push(dir);
+  return dir;
+}
+
+const busy = () => Object.assign(new Error("busy"), { code: "EPERM" });
 
 describe("fileTokenStore", () => {
   test("saves, loads and clears the refresh token", async () => {
@@ -19,6 +28,83 @@ describe("fileTokenStore", () => {
     expect(await store.load()).toBe("r1");
     await store.clear();
     expect(await store.load()).toBeUndefined();
+  });
+
+  test("rotate exchanges and saves the token, one process at a time", async () => {
+    const path = join(await tempDir(), "session.json");
+    await fileTokenStore(path).save("r1");
+    const seen: string[] = [];
+    const refresh = async (token: string): Promise<OAuthTokens> => {
+      seen.push(token);
+      await Bun.sleep(10);
+      return { accessToken: `jwt-${token}`, refreshToken: `${token}+` };
+    };
+    // Two stores on one file stand in for two server processes.
+    const lock = { retryMs: 2 };
+    const [a, b] = await Promise.all([
+      fileTokenStore(path, { lock }).rotate(refresh),
+      fileTokenStore(path, { lock }).rotate(refresh),
+    ]);
+    expect(seen).toEqual(["r1", "r1+"]);
+    expect([a?.refreshToken, b?.refreshToken].sort()).toEqual(["r1+", "r1++"]);
+    expect(await fileTokenStore(path).load()).toBe("r1++");
+  });
+
+  test("rotate resolves undefined when nobody is logged in", async () => {
+    const path = join(await tempDir(), "session.json");
+    let called = false;
+    const tokens = await fileTokenStore(path).rotate(async () => {
+      called = true;
+      return { accessToken: "a", refreshToken: "r" };
+    });
+    expect(tokens).toBeUndefined();
+    expect(called).toBe(false);
+  });
+
+  test("retries a busy rename", async () => {
+    const dir = await tempDir();
+    const path = join(dir, "session.json");
+    let failures = 2;
+    const ops: ReplaceOps = {
+      rename: async (from, to) => {
+        if (failures-- > 0) throw busy();
+        await rename(from, to);
+      },
+      copyFile: async () => {
+        throw new Error("copy should not run");
+      },
+    };
+    await fileTokenStore(path, { ops }).save("r1");
+    expect(await fileTokenStore(path).load()).toBe("r1");
+    expect(await readdir(dir)).toEqual(["session.json"]);
+  });
+
+  test("copies over the file when the rename stays busy", async () => {
+    const dir = await tempDir();
+    const path = join(dir, "session.json");
+    const ops: ReplaceOps = {
+      rename: async () => {
+        throw busy();
+      },
+      copyFile,
+    };
+    await fileTokenStore(path, { ops }).save("r1");
+    expect(await fileTokenStore(path).load()).toBe("r1");
+    expect(await readdir(dir)).toEqual(["session.json"]);
+  });
+
+  test("fails on other rename errors and removes the temporary file", async () => {
+    const dir = await tempDir();
+    const ops: ReplaceOps = {
+      rename: async () => {
+        throw Object.assign(new Error("no space"), { code: "ENOSPC" });
+      },
+      copyFile,
+    };
+    await expect(fileTokenStore(join(dir, "session.json"), { ops }).save("r1")).rejects.toThrow(
+      "no space",
+    );
+    expect(await readdir(dir)).toEqual([]);
   });
 
   test("honors MTGA_MCP_HOME", () => {
