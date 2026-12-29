@@ -1,4 +1,4 @@
-import { chmod, mkdir, rm } from "node:fs/promises";
+import { chmod, mkdir, rename, rm, writeFile } from "node:fs/promises";
 import { homedir } from "node:os";
 import { dirname, join } from "node:path";
 
@@ -14,7 +14,10 @@ export function defaultTokenPath(env: Record<string, string | undefined> = Bun.e
     : join(homedir(), ".mtga-mcp", "session.json");
 }
 
-/** Keeps only the refresh token, in a file readable by the current user. */
+/**
+ * Keeps only the refresh token. The file is created owner-only (on POSIX; Windows uses the
+ * profile folder ACL) and replaced atomically, so a crash never leaves a half-written token.
+ */
 export function fileTokenStore(path: string = defaultTokenPath()): TokenStore {
   return {
     async load() {
@@ -28,9 +31,11 @@ export function fileTokenStore(path: string = defaultTokenPath()): TokenStore {
       return undefined;
     },
     async save(refreshToken) {
-      await mkdir(dirname(path), { recursive: true });
-      await Bun.write(path, JSON.stringify({ refreshToken }));
-      await chmod(path, 0o600);
+      await mkdir(dirname(path), { recursive: true, mode: 0o700 });
+      const temp = `${path}.${process.pid}.tmp`;
+      await writeFile(temp, JSON.stringify({ refreshToken }), { mode: 0o600 });
+      await chmod(temp, 0o600);
+      await rename(temp, path);
     },
     async clear() {
       await rm(path, { force: true });
