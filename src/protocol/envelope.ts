@@ -48,8 +48,15 @@ export function encodeCommand(
 /** Compressed payloads are gzip, usually after a 4 byte little-endian uncompressed length. */
 function inflate(bytes: Uint8Array): Uint8Array {
   const isGzip = (at: number) => bytes[at] === 0x1f && bytes[at + 1] === 0x8b;
-  const start = !isGzip(0) && isGzip(4) ? 4 : 0;
-  return Bun.gunzipSync(new Uint8Array(bytes.subarray(start)));
+  // The length prefix itself can start with the gzip magic, so try offset 4 first.
+  if (isGzip(4)) {
+    try {
+      return Bun.gunzipSync(new Uint8Array(bytes.subarray(4)));
+    } catch (error) {
+      if (!isGzip(0)) throw error;
+    }
+  }
+  return Bun.gunzipSync(new Uint8Array(bytes));
 }
 
 export function decodeResponse(bytes: Uint8Array): DecodedResponse {
