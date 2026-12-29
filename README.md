@@ -31,6 +31,8 @@ account, tools fail with a message asking you to close the game.
    | `MTGA_DOORBELL_CODE`  | yes      | Production doorbell code used by the game           |
    | `MTGA_CLIENT_VERSION` | no       | Defaults to the version in the game's `Player.log`  |
    | `MTGA_MCP_HOME`       | no       | Where the session is stored (default `~/.mtga-mcp`) |
+   | `MTGA_LANGUAGE`       | no       | Language of precon deck names (default `enUS`)      |
+   | `MTGA_INSTALL_DIR`    | no       | Game folder, if not in one of the usual places      |
 
    Bun loads `.env` on its own when you run a script from the repository folder.
    Variables already set in the environment win over the file.
