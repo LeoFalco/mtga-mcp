@@ -46,10 +46,14 @@ const NAME_ORDER = nameOrder("l");
  * which the game's export writes as "A-", and a few names use italics. This gives the text.
  */
 export function plainName(name: string): string {
-  return name
-    .replace(/<sprite[^>]*name="arena_a"[^>]*>/g, "A-")
-    .replace(/<[^>]*>/g, "")
-    .trim();
+  return (
+    name
+      .replace(/<sprite[^>]*name="arena_a"[^>]*>/g, "A-")
+      .replace(/<[^>]*>/g, "")
+      // Card names have no angle brackets; drop any left by nested or broken tags.
+      .replace(/[<>]/g, "")
+      .trim()
+  );
 }
 
 export function openCatalog(db: Database, language: Language): CardCatalog {
