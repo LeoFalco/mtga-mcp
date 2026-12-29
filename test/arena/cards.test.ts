@@ -19,10 +19,13 @@ function fakeCardDb(db: Database): Database {
   card.run(11, 100, "DMU", "137", 0);
   card.run(12, 101, "NEO", "141", 0);
   card.run(13, 100, "TKN", "1", 1);
+  card.run(14, 102, "ZNR", "105", 0);
   const en = db.prepare("INSERT INTO Localizations_enUS VALUES (?, ?, ?)");
   en.run(100, 1, "Lightning Strike");
   en.run(101, 1, "Éclair");
   en.run(101, 2, "Eclair");
+  en.run(102, 1, '<sprite="SpriteSheet_MiscIcons" name="arena_a">Hagra Constrictor');
+  en.run(102, 0, "A-Hagra Constrictor");
   db.prepare("INSERT INTO Localizations_ptBR VALUES (?, ?, ?)").run(100, 1, "Golpe Relampejante");
   return db;
 }
@@ -59,4 +62,12 @@ test("withCatalog reads the installation's card database and knows nothing witho
   db.close();
   expect(await withCatalog([dir], "enUS", async (c) => c.nameOf(10))).toBe("Lightning Strike");
   expect(await withCatalog(["/missing"], "enUS", async (c) => c.nameOf(10))).toBeUndefined();
+});
+
+test("prefers a name without rich text tags, as the game's export writes it", () => {
+  const catalog = openCatalog(fakeCardDb(new Database(":memory:")), "enUS");
+  expect(catalog.nameOf(14)).toBe("A-Hagra Constrictor");
+  expect(catalog.printings("A-Hagra Constrictor")).toEqual([
+    { grpId: 14, name: "A-Hagra Constrictor", set: "ZNR", collectorNumber: "105" },
+  ]);
 });
