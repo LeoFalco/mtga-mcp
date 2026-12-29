@@ -22,7 +22,7 @@ export interface CardCatalog {
    * basic land, plus primary printings in those sets, Alchemy versions only where the format
    * uses them, and only commons (Pauper) or up to uncommons (Artisan) when asked.
    */
-  legalTitles(sets: readonly string[], rules: LegalityRules): Set<number>;
+  legalTitles(sets: readonly string[], rules: LegalityRules): Set<number> | undefined;
   /** Every non-token printing whose name matches, ignoring case and accents. */
   printings(name: string): CardPrinting[];
 }
@@ -39,12 +39,14 @@ export interface LegalityRules {
 export interface CardDetails {
   readonly titleId: number;
   readonly rarity: number;
+  /** Copies a deck may hold despite the format's limit (AlternateDeckLimit); 0 when none. */
+  readonly deckLimit: number;
 }
 
 export const emptyCatalog: CardCatalog = {
   nameOf: () => undefined,
   details: () => undefined,
-  legalTitles: () => new Set(),
+  legalTitles: () => undefined,
   printing: () => undefined,
   printings: () => [],
 };
@@ -108,7 +110,8 @@ export function openCatalog(db: Database, language: Language): CardCatalog {
   )[0];
   const detailsQuery = prepareEach(["Cards"], () =>
     db.query<CardDetails, [number]>(
-      "SELECT TitleId AS titleId, COALESCE(Rarity, 0) AS rarity FROM Cards WHERE GrpId = ? AND TitleId IS NOT NULL",
+      `SELECT TitleId AS titleId, COALESCE(Rarity, 0) AS rarity, COALESCE(AlternateDeckLimit, 0) AS deckLimit
+       FROM Cards WHERE GrpId = ? AND TitleId IS NOT NULL`,
     ),
   )[0];
   const nameOf = (grpId: number) => {
@@ -143,7 +146,8 @@ export function openCatalog(db: Database, language: Language): CardCatalog {
           .all(...sets);
         return new Set(rows.map((row) => row.titleId));
       } catch {
-        return new Set();
+        // A card database without these columns cannot say which sets are legal.
+        return undefined;
       }
     },
     printings: (name) => {

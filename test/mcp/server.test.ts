@@ -23,7 +23,7 @@ async function connect(overrides: Partial<ServerDeps> = {}) {
       missing: [],
       wildcards: { common: 0, uncommon: 0, rare: 0, mythic: 0 },
       unchecked: [],
-      legality: { format: "Standard", checked: true, legal: true, problems: [] },
+      legality: { format: "Standard", checked: true, legal: true, problems: [], notes: [] },
     }),
     importDeck: async () => ({
       saved: false,

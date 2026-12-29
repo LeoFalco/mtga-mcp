@@ -158,7 +158,7 @@ export function createServer(deps: ServerDeps): McpServer {
     {
       title: "Check deck against collection",
       description:
-        "Checks a deck against the player's collection and its format. Lists cards the player does not own enough copies of with the wildcards by rarity needed (copies count by card, any printing; basic lands skipped), and under legality the banned cards, cards outside the format, too many copies and zone sizes, using the format rules the server sends. Does not show the wildcard balance. Fails while the game is open.",
+        "Checks a deck against the player's collection and its format. Lists cards the player does not own enough copies of with the wildcards by rarity needed (copies count by card, any printing; basic lands skipped), and under legality banned cards, cards outside the format, too many copies, commander and companion-only sideboard rules and zone sizes, using the format rules the server sends; notes list anything it could not check. Does not show the wildcard balance. Fails while the game is open.",
       inputSchema: { deck_id: deckId },
       annotations: { readOnlyHint: true, openWorldHint: true },
     },
