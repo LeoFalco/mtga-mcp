@@ -2,6 +2,7 @@ import { describe, expect, test } from "bun:test";
 import type { CardCatalog, CardPrinting } from "../../src/arena/cards";
 import { DeckEditError } from "../../src/arena/deck-edit";
 import {
+  createDeck,
   type DeckContext,
   exportDeck,
   importDeck,
@@ -244,5 +245,84 @@ describe("importDeck", () => {
     const { context } = fakeServer([{ cardId: 10, quantity: 4 }]);
     const { text } = await exportDeck(context, id);
     await expect(importDeck(context, id, { text })).rejects.toThrow("leave the deck as it is");
+  });
+});
+
+describe("createDeck", () => {
+  const newId = () => "11111111-2222-3333-4444-555555555555";
+
+  test("previews a deck from text with the game's summary and sends nothing", async () => {
+    const { context, sent } = fakeServer([{ cardId: 10, quantity: 4 }]);
+    const result = await createDeck(
+      context,
+      { name: "Burn", format: "Historic", text: "4 Shock\n\n2 Lightning Strike" },
+      newId,
+    );
+    expect(result.saved).toBe(false);
+    expect(result.deck).toMatchObject({ id: newId(), name: "Burn", format: "Historic" });
+    expect(result.deck.zones.main).toEqual([{ grpId: 20, name: "Shock", quantity: 4 }]);
+    expect(result.deck.zones.sideboard).toEqual([
+      { grpId: 11, name: "Lightning Strike", quantity: 2 },
+    ]);
+    expect(sent).not.toContain(CmdType.DECK_UPSERT_DECK_V3);
+  });
+
+  test("saves with the Imported action and the client's attributes", async () => {
+    const { context } = fakeServer([{ cardId: 10, quantity: 4 }]);
+    const payloads: unknown[] = [];
+    const request = context.client.request;
+    const spy: DeckContext = {
+      ...context,
+      client: {
+        request: async (type, payload) => {
+          payloads.push(payload);
+          return request(type, payload);
+        },
+      },
+    };
+    const result = await createDeck(
+      spy,
+      { name: "Burn", format: "Historic", text: "4 Shock", dryRun: false },
+      newId,
+    );
+    expect(result.saved).toBe(true);
+    const upsert = payloads.find((p) => (p as { ActionType?: string } | undefined)?.ActionType) as {
+      ActionType: string;
+      Summary: { DeckTileId: number; Attributes: { name: string; value: string }[] };
+    };
+    expect(upsert.ActionType).toBe("Imported");
+    expect(upsert.Summary.DeckTileId).toBe(20);
+    expect(upsert.Summary.Attributes.map((a) => a.name)).toEqual([
+      "Version",
+      "TileID",
+      "LastPlayed",
+      "IsFavorite",
+      "Format",
+      "LastUpdated",
+    ]);
+  });
+
+  test("copies another deck with the Cloned action", async () => {
+    const { context } = fakeServer([{ cardId: 10, quantity: 4 }]);
+    const result = await createDeck(
+      context,
+      { name: "Copy", format: "Standard", copyFrom: id, dryRun: false },
+      newId,
+    );
+    expect(result.deck.zones.main).toEqual([{ grpId: 10, name: "Lightning Strike", quantity: 4 }]);
+  });
+
+  test("refuses a name in use, also in its display form, and bad input", async () => {
+    const { context, sent } = fakeServer([{ cardId: 10, quantity: 4 }]);
+    await expect(
+      createDeck(context, { name: " red deck ", format: "Standard", text: "1 Shock" }),
+    ).rejects.toThrow("already exists");
+    await expect(createDeck(context, { name: "X", format: "Standard" })).rejects.toThrow(
+      "either text or copy_from",
+    );
+    await expect(
+      createDeck(context, { name: "X", format: "Standard", text: "1 Nope" }),
+    ).rejects.toThrow('no card named "Nope"');
+    expect(sent).not.toContain(CmdType.DECK_UPSERT_DECK_V3);
   });
 });

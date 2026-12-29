@@ -5,6 +5,7 @@ import {
   type DeckBody,
   DeckEditError,
   ZONE_NAMES,
+  ZONES,
   type ZoneDiff,
   type ZoneName,
   zoneCards,
@@ -16,7 +17,15 @@ import {
   parseDeckText,
   sectionHeaders,
 } from "./deck-text";
-import { type DeckSummary, getDeck, type RawDeck, type Requester, saveDeck } from "./decks";
+import {
+  type DeckSummary,
+  getDeck,
+  listDecks,
+  newDeckSummary,
+  type RawDeck,
+  type Requester,
+  saveDeck,
+} from "./decks";
 import { localizeText, type Translate } from "./localization";
 
 export interface DeckCardView {
@@ -126,9 +135,131 @@ export async function importDeck(
   input: ImportDeckInput,
 ): Promise<ImportDeckResult> {
   const deck = await getDeck(context.client, deckId);
-  const parsed = parseDeckText(input.text, sectionHeaders(context.translate));
+  const { wanted, picked, name: textName } = readDeckText(input.text, cardsIn(deck.body), context);
+  const changes: CardChange[] = [];
+  const keptUnknown: number[] = [];
+  for (const zone of ZONE_NAMES) {
+    const target = wanted.get(zone) ?? new Map<number, number>();
+    for (const grpId of zoneCards(deck.body, zone).keys()) {
+      if (target.has(grpId)) continue;
+      if (context.catalog.nameOf(grpId) === undefined) keptUnknown.push(grpId);
+      else changes.push({ action: "set", grpId, count: 0, zone });
+    }
+    for (const [grpId, count] of target) changes.push({ action: "set", grpId, count, zone });
+  }
+  const name = input.name ?? textName;
+  const result = await edit(context, deckId, deck, changes, name, input.dryRun ?? true);
+  return { ...result, picked, keptUnknown };
+}
+
+/** Formats the game files a new deck under, as the deck manager's filters list them. */
+export const DECK_FORMATS = [
+  "Standard",
+  "TraditionalStandard",
+  "Alchemy",
+  "TraditionalAlchemy",
+  "Explorer",
+  "TraditionalExplorer",
+  "Historic",
+  "TraditionalHistoric",
+  "Timeless",
+  "TraditionalTimeless",
+  "Brawl",
+  "HistoricBrawl",
+  "Gladiator",
+] as const;
+
+export interface CreateDeckInput {
+  readonly name: string;
+  readonly format: string;
+  /** A deck list in the game's text format; give this or copyFrom. */
+  readonly text?: string;
+  /** Id of a deck to copy cards, card styles and cosmetics from. */
+  readonly copyFrom?: string;
+  /** Preview only; nothing is sent to the server. Defaults to true. */
+  readonly dryRun?: boolean;
+}
+
+export interface CreateDeckResult {
+  readonly saved: boolean;
+  readonly deck: DeckView;
+  readonly picked: PickedPrinting[];
+  readonly note?: string;
+}
+
+/**
+ * Creates a deck from a text list or as a copy of another deck, with a new id. Refuses a name
+ * another deck already has, so a retried call cannot create the deck twice.
+ */
+export async function createDeck(
+  context: DeckContext,
+  input: CreateDeckInput,
+  newId: () => string = () => crypto.randomUUID(),
+): Promise<CreateDeckResult> {
+  const name = input.name.trim();
+  if (!name) throw new DeckEditError("The deck name cannot be empty");
+  if ((input.text === undefined) === (input.copyFrom === undefined)) {
+    throw new DeckEditError("Give either text or copy_from");
+  }
+  const taken = (await listDecks(context.client)).some((deck) =>
+    [deck.name, localizeText(deck.name, context.translate)].some(
+      (other) => other.trim().toLowerCase() === name.toLowerCase(),
+    ),
+  );
+  if (taken) throw new DeckEditError(`A deck named "${name}" already exists`);
+  let body: DeckBody;
+  let base: Record<string, unknown> | undefined;
+  let picked: PickedPrinting[] = [];
+  if (input.copyFrom !== undefined) {
+    const source = await getDeck(context.client, input.copyFrom);
+    body = JSON.parse(JSON.stringify(source.body)) as DeckBody;
+    base = source.summary;
+  } else {
+    const read = readDeckText(input.text ?? "", new Set(), context);
+    picked = read.picked;
+    body = { CardSkins: [] };
+    for (const zone of ZONE_NAMES) {
+      body[ZONES[zone]] = [...(read.wanted.get(zone) ?? [])].map(([cardId, quantity]) => ({
+        cardId,
+        quantity,
+      }));
+    }
+  }
+  const tileId =
+    [...zoneCards(body, "command").keys()][0] ?? [...zoneCards(body, "main").keys()][0] ?? 0;
+  const deckId = newId();
+  const deck: RawDeck = {
+    summary: newDeckSummary({
+      deckId,
+      name,
+      format: input.format,
+      tileId,
+      ...(base ? { base } : {}),
+    }),
+    body,
+  };
+  if (input.dryRun ?? true) return { saved: false, deck: toView(deck, context), picked };
+  await saveDeck(context.client, deck, new Date(), base ? "Cloned" : "Imported");
+  try {
+    return { saved: true, deck: toView(await getDeck(context.client, deckId), context), picked };
+  } catch {
+    const note = "Saved. Reading the deck back failed, so this shows the deck as sent.";
+    return { saved: true, deck: toView(deck, context), picked, note };
+  }
+}
+
+/** Reads a deck list into cards per zone; any line it cannot read or match stops it. */
+function readDeckText(
+  text: string,
+  inDeck: ReadonlySet<number>,
+  context: DeckContext,
+): {
+  wanted: Map<ZoneName, Map<number, number>>;
+  picked: PickedPrinting[];
+  name: string | undefined;
+} {
+  const parsed = parseDeckText(text, sectionHeaders(context.translate));
   const problems = parsed.invalid.map((item) => `line ${item.line}: cannot read "${item.text}"`);
-  const inDeck = cardsIn(deck.body);
   const picked: PickedPrinting[] = [];
   const wanted = new Map<ZoneName, Map<number, number>>();
   for (const zone of ZONE_NAMES) {
@@ -150,25 +281,12 @@ export async function importDeck(
     wanted.set(zone, cards);
   }
   if (problems.length > 0) {
-    throw new DeckEditError(`Nothing was imported. ${problems.slice(0, 20).join("; ")}`);
+    throw new DeckEditError(`Nothing was saved. ${problems.slice(0, 20).join("; ")}`);
   }
   if ([...wanted.values()].every((cards) => cards.size === 0)) {
     throw new DeckEditError("The text has no cards");
   }
-  const changes: CardChange[] = [];
-  const keptUnknown: number[] = [];
-  for (const zone of ZONE_NAMES) {
-    const target = wanted.get(zone) ?? new Map<number, number>();
-    for (const grpId of zoneCards(deck.body, zone).keys()) {
-      if (target.has(grpId)) continue;
-      if (context.catalog.nameOf(grpId) === undefined) keptUnknown.push(grpId);
-      else changes.push({ action: "set", grpId, count: 0, zone });
-    }
-    for (const [grpId, count] of target) changes.push({ action: "set", grpId, count, zone });
-  }
-  const name = input.name ?? parsed.name;
-  const result = await edit(context, deckId, deck, changes, name, input.dryRun ?? true);
-  return { ...result, picked, keptUnknown };
+  return { wanted, picked, name: parsed.name };
 }
 
 /** The deck as text in the game's export format, plus cards the catalog does not know. */

@@ -83,12 +83,56 @@ export async function saveDeck(
   client: Requester,
   deck: RawDeck,
   now: Date = new Date(),
+  action: DeckAction = "Updated",
 ): Promise<unknown> {
   return client.request(CmdType.DECK_UPSERT_DECK_V3, {
     Summary: withLastUpdated(deck.summary, now),
     Deck: deck.body,
-    ActionType: "Updated",
+    ActionType: action,
   });
+}
+
+/** Values of the game's DeckActionType that this server sends; the upsert takes the name. */
+export type DeckAction = "Updated" | "Imported" | "Cloned";
+
+/** The client's deck version attribute (DeckServiceWrapperHelpers.DECK_VERSION). */
+const DECK_VERSION = "11";
+
+/** What the game stores as LastPlayed for a deck never played: DateTime.MinValue as JSON. */
+const NEVER_PLAYED = JSON.stringify("0001-01-01T00:00:00");
+
+/**
+ * The summary the game sends for a new deck: the attributes its deck builder writes, a tile
+ * card, and cosmetics copied from `base` when given.
+ */
+export function newDeckSummary(input: {
+  deckId: string;
+  name: string;
+  format: string;
+  tileId: number;
+  base?: Record<string, unknown>;
+}): Record<string, unknown> {
+  return {
+    DeckId: input.deckId,
+    Name: input.name,
+    Attributes: [
+      { name: "Version", value: DECK_VERSION },
+      { name: "TileID", value: JSON.stringify(input.tileId) },
+      { name: "LastPlayed", value: NEVER_PLAYED },
+      { name: "IsFavorite", value: "false" },
+      { name: "Format", value: input.format },
+    ],
+    Description: typeof input.base?.["Description"] === "string" ? input.base["Description"] : "",
+    DeckTileId: input.tileId,
+    DeckArtId: typeof input.base?.["DeckArtId"] === "number" ? input.base["DeckArtId"] : 0,
+    PreferredCosmetics: input.base?.["PreferredCosmetics"] ?? {
+      Avatar: "",
+      Sleeve: "",
+      Pet: "",
+      Title: "",
+      Emotes: [],
+    },
+  };
 }
 
 /** The LastUpdated attribute holds a JSON string, the same as the game writes. */

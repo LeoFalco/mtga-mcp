@@ -83,6 +83,18 @@ Card names live in the client's card database,
 the display name and 2 the same name without accents. A name usually has several printings
 (`ExpansionCode`, `CollectorNumber`), each with its own `grpId`.
 
+### Creating a deck
+
+The game creates a deck with the same `Deck_UpsertDeckV3` call and a new random `DeckId`.
+`ActionType` says where the deck came from: `CreatedNew`, `Imported`, `Cloned`,
+`CopyLimited`, `PreconCopied`, `Exported` or `Updated` (`Wizards.Arena.Enums.Deck.DeckActionType`,
+sent by name). Its deck builder (`DeckServiceWrapperHelpers.ToAwsModel`) writes these summary
+attributes: `Version` (`"11"`), `TileID` (the tile card's grpId as JSON), `LastPlayed` and
+`LastUpdated` (JSON date strings; `"0001-01-01T00:00:00"` for never), `IsFavorite` and
+`Format`, plus `Description`, `DeckTileId`, `DeckArtId` and `PreferredCosmetics`. Format
+names the deck manager files decks under: Standard, Alchemy, Explorer, Historic and Timeless,
+each also as `Traditional<name>` for best of three, plus Brawl and HistoricBrawl.
+
 ### Deck lists as text
 
 The game's importer (`DeckImportParser`) reads one card per line, `<count> <name>`
