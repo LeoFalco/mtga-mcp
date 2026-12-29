@@ -30,6 +30,17 @@ describe("ringDoorbell", () => {
     });
   });
 
+  test("accepts the lower-case fdURI key", async () => {
+    const fetchFn = async () =>
+      Response.json({ fdURI: "tcp://fd.test:30010", bundleManifests: [] });
+    expect(await ringDoorbell(config, fetchFn)).toEqual({ host: "fd.test", port: 30010 });
+  });
+
+  test("fails when the response has no Front Door address", async () => {
+    const fetchFn = async () => Response.json({ bundleManifests: [] });
+    await expect(ringDoorbell(config, fetchFn)).rejects.toThrow("Doorbell response has no FdURI");
+  });
+
   test("fails on HTTP errors", async () => {
     const fetchFn = async () => new Response("", { status: 500 });
     await expect(ringDoorbell(config, fetchFn)).rejects.toBeInstanceOf(DoorbellError);

@@ -48,6 +48,20 @@ describe("decodeResponse", () => {
     expect(decodeResponse(bytes)).toEqual({ kind: "result", transId: "x", payload: [1, 2] });
   });
 
+  test("skips the length prefix before compressed payloads", () => {
+    const raw = json([1, 2]);
+    const gzip = Bun.gzipSync(raw);
+    const value = new Uint8Array(4 + gzip.length);
+    new DataView(value.buffer).setInt32(0, raw.length, true);
+    value.set(gzip, 4);
+    const bytes = encode({
+      rawTransId: "x",
+      compressed: true,
+      payload: { case: "jsonPayload", value },
+    });
+    expect(decodeResponse(bytes)).toEqual({ kind: "result", transId: "x", payload: [1, 2] });
+  });
+
   test("reports server errors", () => {
     const bytes = encode({ rawTransId: "x", error: { code: 7, message: "nope" } });
     expect(decodeResponse(bytes)).toEqual({

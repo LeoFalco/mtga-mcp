@@ -29,7 +29,9 @@ export async function ringDoorbell(
   });
   if (!response.ok) throw new DoorbellError(`Doorbell failed with HTTP ${response.status}`);
   const body: unknown = await response.json();
-  const uri = typeof body === "object" && body !== null && "FdURI" in body ? body.FdURI : undefined;
+  // The service has sent this key both as `FdURI` and as `fdURI`.
+  const fields = typeof body === "object" && body !== null ? (body as Record<string, unknown>) : {};
+  const uri = fields["fdURI"] ?? fields["FdURI"];
   if (typeof uri !== "string") throw new DoorbellError("Doorbell response has no FdURI");
   return parseFrontDoorUri(uri);
 }
