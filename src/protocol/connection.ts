@@ -1,5 +1,5 @@
 import type { CmdType } from "../gen/envelope_pb";
-import { decodeResponse, encodeCommand } from "./envelope";
+import { decodeResponse, encodeCommand, ResponseDecodeError } from "./envelope";
 import { encodeFrame, FrameDecoder, MessageType, SerializationFormat } from "./frame";
 
 export interface TransportHandlers {
@@ -112,19 +112,30 @@ export class FrontDoorClient {
     let response: ReturnType<typeof decodeResponse>;
     try {
       response = decodeResponse(body);
-    } catch {
-      // A reply that cannot be decoded matches no request; its request times out.
+    } catch (error) {
+      // Fail the request at once when the reply names it; otherwise the reply matches nothing.
+      const transId = error instanceof ResponseDecodeError ? error.transId : undefined;
+      const pending = transId === undefined ? undefined : this.take(transId);
+      pending?.reject(
+        new FrontDoorError(`Could not decode the reply: ${(error as Error).message}`),
+      );
       return;
     }
-    const pending = this.pending.get(response.transId);
+    const pending = this.take(response.transId);
     if (!pending) return;
-    this.pending.delete(response.transId);
-    clearTimeout(pending.timer);
     if (response.kind === "error") {
       pending.reject(new FrontDoorError(response.message, response.code));
     } else {
       pending.resolve(response.payload);
     }
+  }
+
+  private take(transId: string): Pending | undefined {
+    const pending = this.pending.get(transId);
+    if (!pending) return undefined;
+    this.pending.delete(transId);
+    clearTimeout(pending.timer);
+    return pending;
   }
 
   private handleClose(error?: Error): void {
