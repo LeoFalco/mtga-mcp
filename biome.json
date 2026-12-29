@@ -6,7 +6,7 @@
     "useIgnoreFile": true
   },
   "files": {
-    "includes": ["**", "!re", "!node_modules", "!src/gen"]
+    "includes": ["**", "!re", "!node_modules", "!src/gen", "!.claude"]
   },
   "formatter": {
     "enabled": true,
