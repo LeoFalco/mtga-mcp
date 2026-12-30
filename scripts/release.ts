@@ -44,27 +44,53 @@ export function nextVersion(last: string, commits: readonly Commit[]): string | 
   return `${major}.${minor}.${patch}`;
 }
 
-async function git(...args: string[]): Promise<{ ok: boolean; out: string }> {
+async function git(...args: string[]): Promise<{ ok: boolean; out: string; err: string }> {
   const proc = Bun.spawn(["git", ...args], { stdout: "pipe", stderr: "pipe" });
-  const out = await new Response(proc.stdout).text();
-  return { ok: (await proc.exited) === 0, out: out.trim() };
+  const [out, err] = await Promise.all([
+    new Response(proc.stdout).text(),
+    new Response(proc.stderr).text(),
+  ]);
+  return { ok: (await proc.exited) === 0, out: out.trim(), err: err.trim() };
+}
+
+async function run(...args: string[]): Promise<string> {
+  const result = await git(...args);
+  if (!result.ok) throw new Error(`git ${args[0]} failed: ${result.err}`);
+  return result.out;
+}
+
+const STRICT = /^v\d+\.\d+\.\d+$/;
+
+/** The nearest strict `vX.Y.Z` tag reachable from the target, or undefined when there is none. */
+async function lastTag(target: string): Promise<string | undefined> {
+  const tags = (await run("tag", "--merged", target, "--sort=-v:refname", "--list", "v*"))
+    .split("\n")
+    .filter((tag) => STRICT.test(tag));
+  return tags[0];
 }
 
 async function main(): Promise<void> {
   const target = process.argv[2] ?? "HEAD";
-  const tag = await git(
-    "describe",
-    "--tags",
-    "--abbrev=0",
-    "--match",
-    "v[0-9]*.[0-9]*.[0-9]*",
-    target,
-  );
-  const last = tag.ok ? tag.out : "v0.0.0";
-  const range = tag.ok ? `${last}..${target}` : target;
-  const log = await git("log", range, "--format=%s%x1f%b%x1e");
-  if (!log.ok) throw new Error("git log failed");
-  const commits = log.out
+  // Only release the tip of main: an older commit whose CI finished late must not be tagged.
+  const tip = process.env["RELEASE_BRANCH_TIP"];
+  if (tip && (await run("rev-parse", target)) !== (await run("rev-parse", tip))) {
+    console.log(`${target} is no longer the tip of main; skipping`);
+    return;
+  }
+  const newer = (await run("tag", "--contains", target, "--list", "v*"))
+    .split("\n")
+    .filter(Boolean);
+  if (newer.length > 0) {
+    console.log(`${target} is already released as ${newer.join(", ")}; skipping`);
+    return;
+  }
+  const last = await lastTag(target);
+  if (!last && (await run("tag", "--list", "v*"))) {
+    throw new Error("Version tags exist but none is reachable from the target; refusing to guess");
+  }
+  const base = last ?? "v0.0.0";
+  const log = await run("log", last ? `${last}..${target}` : target, "--format=%s%x1f%b%x1e");
+  const commits = log
     .split("\x1e")
     .map((entry) => entry.trim())
     .filter(Boolean)
@@ -72,16 +98,14 @@ async function main(): Promise<void> {
       const [subject = "", body = ""] = entry.split("\x1f");
       return { subject, body };
     });
-  const version = nextVersion(last, commits);
-  console.log(version ? `Next release: v${version} (after ${last})` : `No release since ${last}`);
+  const version = nextVersion(base, commits);
+  console.log(version ? `Next release: v${version} (after ${base})` : `No release since ${base}`);
   const output = process.env["GITHUB_OUTPUT"];
   if (version && output) {
-    await Bun.write(
-      output,
-      `${await Bun.file(output)
-        .text()
-        .catch(() => "")}version=${version}\n`,
-    );
+    const previous = await Bun.file(output)
+      .text()
+      .catch(() => "");
+    await Bun.write(output, `${previous}version=${version}\n`);
   }
 }
 
