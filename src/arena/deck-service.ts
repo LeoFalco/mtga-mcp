@@ -21,6 +21,7 @@ import {
   type DeckSummary,
   deleteDeck,
   getDeck,
+  isPremade,
   listDecks,
   newDeckSummary,
   type RawDeck,
@@ -465,6 +466,12 @@ export async function deleteDeckById(
   input: DeleteDeckInput,
 ): Promise<DeleteDeckResult> {
   const deck = await getDeck(context.client, deckId);
+  // The server answers "Success" for these but keeps the deck.
+  if (isPremade(deck.summary)) {
+    throw new DeckEditError(
+      "Nothing was deleted: this is a premade deck the game provides, and it cannot be deleted",
+    );
+  }
   const view = toView(deck, context);
   if (input.dryRun ?? true) {
     return {

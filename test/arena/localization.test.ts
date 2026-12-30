@@ -49,9 +49,15 @@ describe("localizeText", () => {
 
 test("localizeDecks translates names and descriptions", () => {
   const translate = (key: string) => ({ "D/N": "Name", "D/N_Desc": "About" })[key];
-  const deck = { id: "1", name: "?=?Loc/D/N", format: "Historic", description: "?=?Loc/D/N_Desc" };
+  const deck = {
+    id: "1",
+    name: "?=?Loc/D/N",
+    format: "Historic",
+    description: "?=?Loc/D/N_Desc",
+    premade: true,
+  };
   expect(localizeDecks([deck], translate)).toEqual([
-    { id: "1", name: "Name", format: "Historic", description: "About" },
+    { id: "1", name: "Name", format: "Historic", description: "About", premade: true },
   ]);
 });
 
@@ -72,7 +78,13 @@ describe("findLocalizationDb", () => {
 });
 
 describe("localizeFromInstall", () => {
-  const deck = { id: "1", name: "?=?Loc/Decks/A", format: "precon", description: "" };
+  const deck = {
+    id: "1",
+    name: "?=?Loc/Decks/A",
+    format: "precon",
+    description: "",
+    premade: true,
+  };
 
   test("translates with the chosen language", async () => {
     const dir = await fakeInstall({ "Raw_ClientLocalization_a.mtga": { "Decks/A": "Deck A" } });

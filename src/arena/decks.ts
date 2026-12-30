@@ -6,6 +6,8 @@ export interface DeckSummary {
   readonly name: string;
   readonly format: string | undefined;
   readonly description: string;
+  /** A deck the game provides to everyone; read-only and not deletable. */
+  readonly premade: boolean;
 }
 
 export interface Requester {
@@ -27,13 +29,20 @@ function toDeckSummary(raw: unknown): DeckSummary {
     Name?: unknown;
     Description?: unknown;
     Attributes?: unknown;
+    IsNetDeck?: unknown;
   };
   return {
     id: String(summary.DeckId ?? ""),
     name: typeof summary.Name === "string" ? summary.Name : "",
     format: attribute(summary.Attributes, "Format"),
     description: typeof summary.Description === "string" ? summary.Description : "",
+    premade: isPremade(summary),
   };
+}
+
+/** The server sends IsNetDeck only on the decks it provides; the player's own decks lack it. */
+export function isPremade(summary: { readonly IsNetDeck?: unknown }): boolean {
+  return summary.IsNetDeck === true;
 }
 
 function attribute(attributes: unknown, name: string): string | undefined {

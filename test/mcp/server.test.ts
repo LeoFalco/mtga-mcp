@@ -42,13 +42,31 @@ async function connect(overrides: Partial<ServerDeps> = {}) {
   return client;
 }
 
-test("list_decks returns the decks as JSON", async () => {
-  const client = await connect({
-    listDecks: async () => [{ id: "1", name: "A", format: "Standard", description: "" }],
-  });
-  const result = await client.callTool({ name: "list_decks", arguments: {} });
+const own = { id: "1", name: "A", format: "Standard", description: "", premade: false };
+const premade = { id: "2", name: "B", format: "Alchemy", description: "", premade: true };
+
+async function listed(decks: (typeof own)[], args: Record<string, unknown>) {
+  const client = await connect({ listDecks: async () => decks });
+  const result = await client.callTool({ name: "list_decks", arguments: args });
   expect(result.isError).toBeFalsy();
-  expect(result.content).toEqual([{ type: "text", text: expect.stringContaining('"name": "A"') }]);
+  const [content] = result.content as { text: string }[];
+  return JSON.parse(content?.text ?? "");
+}
+
+test("list_decks hides premade decks by default and says how many", async () => {
+  expect(await listed([own, premade], {})).toEqual({ decks: [own], hiddenPremade: 1 });
+});
+
+test("list_decks returns every deck with include_premade", async () => {
+  expect(await listed([own, premade], { include_premade: true })).toEqual({
+    decks: [own, premade],
+    hiddenPremade: 0,
+  });
+});
+
+test("list_decks tells the agent to ask when the user did not say which decks", async () => {
+  const { tools } = await (await connect()).listTools();
+  expect(tools.find((t) => t.name === "list_decks")?.description).toContain("ask them before");
 });
 
 test("list_decks reports failures as tool errors", async () => {

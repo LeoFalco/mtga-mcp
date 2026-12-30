@@ -25,9 +25,20 @@ test("listDecks maps the deck summaries", async () => {
       name: "Mono Red",
       format: "Historic",
       description: "",
+      premade: false,
     },
   ]);
   expect(calls).toEqual([CmdType.DECK_GET_DECK_SUMMARIES_V3]);
+});
+
+test("listDecks marks only decks the server flags with IsNetDeck as premade", async () => {
+  const Summaries = [
+    { DeckId: "1", IsNetDeck: true },
+    { DeckId: "2", IsNetDeck: false },
+    { DeckId: "3" },
+  ];
+  const decks = await listDecks({ request: async () => ({ Summaries }) });
+  expect(decks.map((deck) => deck.premade)).toEqual([true, false, false]);
 });
 
 test("listDecks returns an empty list when the account has no decks", async () => {

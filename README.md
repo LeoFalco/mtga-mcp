@@ -10,7 +10,7 @@ service: use it on your own account at your own risk.
 
 | Tool          | What it does                                                                                                |
 | ------------- | ----------------------------------------------------------------------------------------------------------- |
-| `list_decks`  | Lists the decks saved in your Arena account.                                                                |
+| `list_decks`  | Lists your own decks; `include_premade: true` adds the ones the game provides.                              |
 | `get_deck`    | Shows the cards of one deck by zone, with names and Arena card ids (`grpId`).                               |
 | `update_deck` | Adds, removes or sets cards and renames a deck. Previews unless `dry_run` is false.                         |
 | `export_deck` | Writes a deck as text in MTG Arena's export format.                                                         |
@@ -19,6 +19,8 @@ service: use it on your own account at your own risk.
 | `check_deck`  | Lists the cards you do not own enough copies of, the wildcards needed, and what breaks the format's rules.  |
 | `delete_deck` | Deletes a deck after you confirm it by name. Previews unless `dry_run` is false; cannot be undone.          |
 
+`list_decks` marks each deck with `premade` and counts the ones it left out in `hiddenPremade`.
+Premade decks cannot be deleted, so `delete_deck` refuses them.
 `delete_deck` also needs the deck's name typed back as confirmation; the tool cannot tell who
 typed it, so keep your MCP client asking before destructive tools run. Every tool that writes
 previews by default; pass `dry_run: false` to save. `update_deck` and
