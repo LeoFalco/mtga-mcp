@@ -60,10 +60,21 @@ export function createServer(deps: ServerDeps): McpServer {
     {
       title: "List decks",
       description:
-        "Lists the decks saved in the player's MTG Arena account. Fails while the game is open.",
+        "Lists the player's own decks in their MTG Arena account. The premade decks the game provides are left out and counted in hiddenPremade; pass include_premade true to list them too. When the user asks to see their decks and does not make clear whether they want the premade ones, ask them before calling; when you only need a deck's id for another task, do not ask. Each deck's premade field tells them apart; premade decks cannot be deleted. Fails while the game is open.",
+      inputSchema: {
+        include_premade: z
+          .boolean()
+          .default(false)
+          .describe("Also list the premade decks the game provides"),
+      },
       annotations: { readOnlyHint: true, openWorldHint: true },
     },
-    () => run(() => deps.listDecks()),
+    ({ include_premade }) =>
+      run(async () => {
+        const all = await deps.listDecks();
+        const decks = include_premade ? all : all.filter((deck) => !deck.premade);
+        return { decks, hiddenPremade: all.length - decks.length };
+      }),
   );
 
   server.registerTool(
@@ -161,7 +172,7 @@ export function createServer(deps: ServerDeps): McpServer {
     {
       title: "Delete deck",
       description:
-        "Deletes a deck from the account. This cannot be undone. Without dry_run false it only shows the deck that would be deleted. To delete, first show the user the deck and get their explicit confirmation in chat, then call with dry_run false and confirm_name set to the deck's exact name as the user confirmed it; never fill confirm_name without that confirmation. Fails while the game is open.",
+        "Deletes a deck from the account. This cannot be undone. Refuses the premade decks the game provides. Without dry_run false it only shows the deck that would be deleted. To delete, first show the user the deck and get their explicit confirmation in chat, then call with dry_run false and confirm_name set to the deck's exact name as the user confirmed it; never fill confirm_name without that confirmation. Fails while the game is open.",
       inputSchema: {
         deck_id: deckId,
         confirm_name: z

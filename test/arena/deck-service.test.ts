@@ -673,6 +673,27 @@ describe("deleteDeckById", () => {
     expect(result.deleted).toBe(false);
   });
 
+  test("refuses a premade deck, even as a preview, without sending the delete", async () => {
+    const { context, sent } = deletable();
+    const request = context.client.request;
+    const premade: DeckContext = {
+      ...context,
+      client: {
+        request: async (type, payload) => {
+          const reply = await request(type, payload);
+          if (type !== CmdType.DECK_GET_DECK_SUMMARIES_V3) return reply;
+          const { Summaries } = reply as { Summaries: object[] };
+          return { Summaries: Summaries.map((item) => ({ ...item, IsNetDeck: true })) };
+        },
+      },
+    };
+    await expect(deleteDeckById(premade, id, {})).rejects.toThrow("premade deck");
+    await expect(
+      deleteDeckById(premade, id, { dryRun: false, confirmName: "Red Deck" }),
+    ).rejects.toThrow("premade deck");
+    expect(sent).not.toContain(CmdType.DECK_DELETE_DECK);
+  });
+
   test("fails when the server does not confirm", async () => {
     const { context } = deletable("Failure");
     await expect(

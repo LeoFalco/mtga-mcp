@@ -125,6 +125,13 @@ Wildcard balances are not in any plain read call found so far: they arrive with 
 `Success` in `json_payload`, not JSON (the client reads it with
 `StringUtils.DeserializeString` and compares it case-insensitively). There is no undo.
 
+### Premade decks
+
+The deck list also holds decks the game provides (starter, event and pro player decks). Their
+summaries carry `IsNetDeck: true` and a `NetDeckFolderId`; the player's own decks have neither
+field. The client opens them read-only (`DeckManagerController`) and leaves them out of the
+deck limit (`DecksManager`). Deleting one answers `Success`, but the deck stays in the list.
+
 ## Formats
 
 `GetFormats` (6) takes an empty request and, unlike the deck calls, answers with a protobuf
