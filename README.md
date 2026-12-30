@@ -135,6 +135,15 @@ bun run check     # lint, type check and tests
 bun run preflight # generated code up to date, then check (the pre-push hook runs it)
 ```
 
+## Releases
+
+Releases are automatic. After CI passes on `main`, the release workflow reads the commits since
+the last `v*` tag: any `feat:` makes a minor release, otherwise any `fix:` or `perf:` makes a
+patch release, and `docs:`, `chore:`, `ci:`, `test:` or `refactor:` alone make none. Before
+1.0, a breaking change (`feat!:`) is also a minor release. It tags the commit and publishes a
+GitHub release with generated notes. The git tag is the version; `package.json` keeps
+`0.0.0` and is not updated. `bun scripts/release.ts` prints what the next release would be.
+
 ## License
 
 MIT
